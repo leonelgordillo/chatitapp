@@ -1,53 +1,35 @@
-# See http://help.github.com/ignore-files/ for more about ignoring files.
-
-
-# notes
-chatitapp_notes.txt
-
-# compiled output
-/dist
-/tmp
-/out-tsc
-/src/server/public/
-
-# environment files!
-.env
-*.pem
-
-# dependencies
+# Dependencies
 node_modules/
 
-# Assets and upload files
-/src/server/assets/
+# Build output
+dist/
+*.tsbuildinfo
 
+# Local data: embedded Postgres (PGlite) files and uploaded media
+apps/server/data/
 
+# Environment files and TLS keys
+.env
+.env.*
+!.env.example
+*.pem
 
-# IDEs and editors
-/.idea
-.project
-.classpath
-.c9/
-*.launch
-.settings/
-*.sublime-workspace
+# Test and coverage output
+coverage/
 
-# IDE - VSCode
+# Logs
+npm-debug.log*
+yarn-error.log*
+
+# Editors
+.idea/
 .vscode/*
 !.vscode/settings.json
-!.vscode/tasks.json
-!.vscode/launch.json
 !.vscode/extensions.json
 
-# misc
-/.sass-cache
-/connect.lock
-/coverage
-/libpeerconnection.log
-npm-debug.log
-yarn-error.log
-testem.log
-/typings
-
-# System Files
+# OS files
 .DS_Store
 Thumbs.db
+
+# Legacy (2019) Angular build output
+legacy/src/server/public/

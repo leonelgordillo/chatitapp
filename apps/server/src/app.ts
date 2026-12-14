@@ -1,0 +1,168 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import cookie from '@fastify/cookie';
+import helmet from '@fastify/helmet';
+import multipart from '@fastify/multipart';
+import rateLimit from '@fastify/rate-limit';
+import fastifyStatic from '@fastify/static';
+import Fastify, { type FastifyError, type FastifyInstance, type FastifyReply, type FastifyServerOptions } from 'fastify';
+import { Server } from 'socket.io';
+import { registerSessionHook } from './auth/hooks';
+import type { Config } from './config';
+import type { AppContext, ChatServer } from './context';
+import { openDatabase } from './db/client';
+import { forbidden, HttpError } from './lib/errors';
+import { Presence } from './realtime/presence';
+import { setupRealtime } from './realtime/socket';
+import { authRoutes } from './routes/auth';
+import { roomRoutes } from './routes/rooms';
+import { socialRoutes } from './routes/social';
+import { uploadRoutes } from './routes/uploads';
+
+const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+/**
+ * Same-origin requests and configured web origins only. Browsers always send
+ * Origin on cross-site requests, so this blocks CSRF and cross-site WebSocket
+ * hijacking. Requests without an Origin come from non-browser clients, which
+ * don't carry a victim's cookies.
+ */
+export function isAllowedOrigin(origin: string | undefined, host: string | undefined, allowed: string[]): boolean {
+  if (!origin) return true;
+  if (allowed.includes(origin)) return true;
+  try {
+    return new URL(origin).host === host;
+  } catch {
+    return false;
+  }
+}
+
+function loggerOptions(config: Config): FastifyServerOptions['logger'] {
+  if (config.env === 'test') return false;
+  if (config.env === 'production') return { level: 'info' };
+  return {
+    level: 'debug',
+    transport: { target: 'pino-pretty', options: { translateTime: 'HH:MM:ss', ignore: 'pid,hostname' } },
+  };
+}
+
+export async function buildApp(config: Config): Promise<FastifyInstance> {
+  const app = Fastify({ logger: loggerOptions(config), trustProxy: config.trustProxy, bodyLimit: 256 * 1024 });
+  const database = await openDatabase(config);
+
+  const io: ChatServer = new Server(app.server, {
+    serveClient: false,
+    cors: { origin: config.allowedOrigins, credentials: true },
+    allowRequest: (req, callback) =>
+      callback(null, isAllowedOrigin(req.headers.origin, req.headers.host, config.allowedOrigins)),
+  });
+
+  const ctx: AppContext = { config, db: database.db, io, presence: new Presence(), log: app.log };
+  app.decorate('ctx', ctx);
+
+  await app.register(cookie);
+  await app.register(helmet, {
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'self'"],
+        scriptSrc: ["'self'"],
+        styleSrc: ["'self'", "'unsafe-inline'"],
+        imgSrc: ["'self'", 'data:', 'blob:', 'https://i.ytimg.com'],
+        mediaSrc: ["'self'", 'blob:'],
+        frameSrc: ['https://www.youtube-nocookie.com'],
+        connectSrc: ["'self'"],
+        objectSrc: ["'none'"],
+        baseUri: ["'self'"],
+        frameAncestors: ["'none'"],
+      },
+    },
+    // Helmet defaults to no-referrer, but YouTube refuses embeds that send no referrer.
+    referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
+  });
+  if (config.rateLimit) await app.register(rateLimit, { global: false });
+  await app.register(multipart, {
+    limits: { fileSize: Math.max(config.maxImageBytes, config.maxVideoBytes), files: 1, fields: 5, parts: 6 },
+  });
+
+  app.addHook('onRequest', async (request) => {
+    if (SAFE_METHODS.has(request.method)) return;
+    if (!isAllowedOrigin(request.headers.origin, request.headers.host, config.allowedOrigins)) {
+      throw forbidden('Cross-site request blocked');
+    }
+  });
+  registerSessionHook(app, ctx);
+
+  app.setErrorHandler((error: FastifyError, request, reply) => {
+    if (error instanceof HttpError) {
+      return reply.code(error.statusCode).send({ error: error.message, details: error.details });
+    }
+    if (error.statusCode && error.statusCode < 500) {
+      const message = error.code === 'FST_REQ_FILE_TOO_LARGE' ? 'That file is too large' : error.message;
+      return reply.code(error.statusCode).send({ error: message });
+    }
+    request.log.error({ err: error }, 'unhandled error');
+    return reply.code(500).send({ error: 'Something went wrong' });
+  });
+
+  authRoutes(app, ctx);
+  roomRoutes(app, ctx);
+  socialRoutes(app, ctx);
+  uploadRoutes(app, ctx);
+
+  // Uploaded media: random file names, detected types only, never sniffed as HTML.
+  fs.mkdirSync(config.uploadDir, { recursive: true });
+  await app.register(fastifyStatic, {
+    root: config.uploadDir,
+    prefix: '/uploads/',
+    index: false,
+    dotfiles: 'deny',
+    immutable: true,
+    maxAge: '365d',
+    setHeaders: (reply) => {
+      reply.header('X-Content-Type-Options', 'nosniff');
+    },
+  });
+
+  // The built web app (production). In development Vite serves it instead.
+  const webRoot = config.webDistDir;
+  const serveWeb = webRoot !== null && fs.existsSync(path.join(webRoot, 'index.html'));
+  // index.html must be revalidated on every load so a deploy takes effect; the
+  // fingerprinted files Vite puts in assets/ can be cached for good.
+  const sendIndex = (reply: FastifyReply) =>
+    reply.type('text/html').header('Cache-Control', 'no-cache').sendFile('index.html', webRoot ?? '', { cacheControl: false });
+  if (serveWeb) {
+    await app.register(fastifyStatic, {
+      root: webRoot,
+      prefix: '/',
+      decorateReply: false,
+      index: false,
+      cacheControl: false,
+      setHeaders: (reply, filePath) => {
+        const fingerprinted = filePath.includes(`${path.sep}assets${path.sep}`);
+        reply.header('Cache-Control', fingerprinted ? 'public, max-age=31536000, immutable' : 'no-cache');
+      },
+    });
+    app.get('/', (_request, reply) => sendIndex(reply));
+  }
+
+  app.setNotFoundHandler((request, reply) => {
+    const isAsset = request.url.startsWith('/api/') || request.url.startsWith('/uploads/');
+    if (serveWeb && request.method === 'GET' && !isAsset) {
+      // Client-side routes (/rooms/abc, /u/alice) all load the SPA.
+      return sendIndex(reply);
+    }
+    return reply.code(404).send({ error: 'Not found' });
+  });
+
+  setupRealtime(app, ctx);
+
+  app.addHook('preClose', async () => {
+    io.local.disconnectSockets(true);
+  });
+  app.addHook('onClose', async () => {
+    await new Promise<void>((resolve) => io.close(() => resolve()));
+    await database.close();
+  });
+
+  return app;
+}

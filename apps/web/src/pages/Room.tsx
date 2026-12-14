@@ -1,0 +1,294 @@
+import type { Friend, Me, RoomSummary, UserSummary } from '@chatit/shared';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { ArrowLeft, CirclePlay, Crown, Lock, MessagesSquare, UserPlus, Users, X } from 'lucide-react';
+import { useState, type FormEvent } from 'react';
+import { Link, useParams } from 'react-router';
+import { Composer } from '../components/Composer';
+import { YouTubeEmbed } from '../components/Media';
+import { MessageList } from '../components/MessageList';
+import { Avatar, Button, EmptyState, ErrorNotice, Field, IconButton, Modal, Spinner } from '../components/ui';
+import { useMe } from '../hooks/auth';
+import { keys, useDocumentTitle, useFriends, useRoom } from '../hooks/queries';
+import { useRoomChat, type TypingUser } from '../hooks/useRoomChat';
+import { api, ApiError, errorMessage } from '../lib/api';
+import { cn } from '../lib/format';
+
+/** Keyed by room id, so switching rooms mounts a fresh room (the 2019 app reused it and leaked listeners). */
+export function RoomPage() {
+  const { roomId = '' } = useParams();
+  return <RoomScreen key={roomId} roomId={roomId} />;
+}
+
+function RoomScreen({ roomId }: { roomId: string }) {
+  const room = useRoom(roomId);
+  const { data: me } = useMe();
+  useDocumentTitle(room.data?.topic ?? 'Room');
+
+  if (room.isPending) return <Spinner className="h-full" />;
+  if (room.isError) {
+    if (room.error instanceof ApiError && room.error.status === 404) {
+      return (
+        <EmptyState icon={<MessagesSquare className="size-10" />} title="Room not found">
+          It may have been removed, or the link is wrong.{' '}
+          <Link to="/rooms" className="text-violet-300 hover:text-violet-200">
+            Browse rooms
+          </Link>
+        </EmptyState>
+      );
+    }
+    return (
+      <div className="p-6">
+        <ErrorNotice>{errorMessage(room.error)}</ErrorNotice>
+      </div>
+    );
+  }
+  if (!me) return null;
+  if (!room.data.hasAccess) return <PasswordGate room={room.data} />;
+  return <ChatRoom room={room.data} me={me} />;
+}
+
+function PasswordGate({ room }: { room: RoomSummary }) {
+  const queryClient = useQueryClient();
+  const [password, setPassword] = useState('');
+  const join = useMutation({
+    mutationFn: () => api<{ room: RoomSummary }>(`/rooms/${room.id}/join`, { method: 'POST', json: { password } }),
+    onSuccess: ({ room: joined }) => {
+      queryClient.setQueryData(keys.room(room.id), joined);
+      void queryClient.invalidateQueries({ queryKey: keys.rooms });
+    },
+  });
+
+  const onSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    if (password) join.mutate();
+  };
+
+  return (
+    <div className="flex h-full items-center justify-center p-4">
+      <form onSubmit={onSubmit} className="flex w-full max-w-sm flex-col gap-4 rounded-2xl border border-ink-700 bg-ink-900 p-6">
+        <div className="mx-auto flex size-12 items-center justify-center rounded-full bg-violet-500/15 text-violet-300">
+          <Lock className="size-5" aria-hidden />
+        </div>
+        <div className="text-center">
+          <h1 className="text-lg font-semibold">{room.topic}</h1>
+          <p className="mt-1 text-sm text-zinc-400">
+            This room is private. Enter its password, or ask {room.owner.username} for an invite.
+          </p>
+        </div>
+        {join.error && <ErrorNotice>{errorMessage(join.error)}</ErrorNotice>}
+        <Field
+          label="Room password"
+          type="password"
+          autoFocus
+          autoComplete="off"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+        />
+        <Button type="submit" loading={join.isPending} disabled={!password}>
+          Join room
+        </Button>
+        <Link to="/rooms" className="text-center text-sm text-zinc-400 hover:text-zinc-200">
+          Back to rooms
+        </Link>
+      </form>
+    </div>
+  );
+}
+
+function ChatRoom({ room, me }: { room: RoomSummary; me: Me }) {
+  const chat = useRoomChat(room.id, me.id);
+  const [membersOpen, setMembersOpen] = useState(false);
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [videoOpen, setVideoOpen] = useState(true);
+  const pinnedVideo = room.kind === 'youtube' ? room.youtubeId : null;
+
+  return (
+    <div className="flex h-full">
+      <section className="flex min-w-0 flex-1 flex-col" aria-label={room.topic}>
+        <header className="flex items-center gap-2 border-b border-ink-700 px-3 py-2 sm:px-4">
+          <Link to="/rooms" aria-label="Back to rooms" className="rounded-lg p-1.5 text-zinc-400 hover:bg-ink-800 hover:text-white">
+            <ArrowLeft className="size-5" />
+          </Link>
+          <div className="min-w-0 flex-1">
+            <h1 className="flex items-center gap-1.5 truncate font-semibold">
+              {room.isPrivate && <Lock className="size-3.5 shrink-0 text-zinc-400" aria-label="Private room" />}
+              <span className="truncate">{room.topic}</span>
+            </h1>
+            <p className="truncate text-xs text-zinc-500">
+              by{' '}
+              <Link to={`/u/${room.owner.username}`} className="hover:text-zinc-300 hover:underline">
+                {room.owner.username}
+              </Link>
+            </p>
+          </div>
+          {pinnedVideo && (
+            <IconButton label={videoOpen ? 'Hide video' : 'Show video'} onClick={() => setVideoOpen((open) => !open)}>
+              <CirclePlay className={cn('size-5', videoOpen && 'text-red-400')} />
+            </IconButton>
+          )}
+          <IconButton label="Invite friends" onClick={() => setInviteOpen(true)}>
+            <UserPlus className="size-5" />
+          </IconButton>
+          <button
+            onClick={() => setMembersOpen(true)}
+            aria-label={`${chat.members.length} people here`}
+            className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-sm text-zinc-300 hover:bg-ink-700 lg:hidden"
+          >
+            <Users className="size-4" aria-hidden /> {chat.members.length}
+          </button>
+        </header>
+
+        {pinnedVideo && videoOpen && (
+          <div className="border-b border-ink-700 bg-black/40 p-3">
+            <YouTubeEmbed videoId={pinnedVideo} className="mx-auto max-w-[min(48rem,calc(40vh*16/9))]" />
+          </div>
+        )}
+
+        {chat.status === 'loading' ? (
+          <Spinner className="flex-1" label="Loading messages" />
+        ) : chat.status === 'error' ? (
+          <div className="flex-1 p-6">
+            <ErrorNotice>{chat.error}</ErrorNotice>
+          </div>
+        ) : (
+          <MessageList
+            messages={chat.messages}
+            myId={me.id}
+            hasMore={chat.hasMore}
+            loadingOlder={chat.loadingOlder}
+            onLoadOlder={() => void chat.loadOlder()}
+          />
+        )}
+
+        <TypingIndicator typing={chat.typing} />
+        <Composer roomId={room.id} topic={room.topic} onSend={chat.send} onTyping={chat.notifyTyping} />
+      </section>
+
+      <aside className="hidden w-60 shrink-0 border-l border-ink-700 lg:block" aria-label="People here">
+        <MemberList members={chat.members} ownerId={room.owner.id} />
+      </aside>
+
+      {membersOpen && (
+        <div className="fixed inset-0 z-40 lg:hidden">
+          <div className="absolute inset-0 bg-black/60" onClick={() => setMembersOpen(false)} aria-hidden />
+          <aside className="absolute inset-y-0 right-0 w-72 max-w-[85vw] border-l border-ink-700 bg-ink-950 shadow-2xl" aria-label="People here">
+            <MemberList members={chat.members} ownerId={room.owner.id} onClose={() => setMembersOpen(false)} />
+          </aside>
+        </div>
+      )}
+
+      <InviteDialog room={room} open={inviteOpen} onClose={() => setInviteOpen(false)} />
+    </div>
+  );
+}
+
+function TypingIndicator({ typing }: { typing: TypingUser[] }) {
+  const names = typing.map((t) => t.user.username);
+  let text = '';
+  if (names.length === 1) text = `${names[0]} is typing…`;
+  else if (names.length === 2) text = `${names[0]} and ${names[1]} are typing…`;
+  else if (names.length > 2) text = 'Several people are typing…';
+  return (
+    <div className="h-5 px-5 text-xs text-zinc-400" aria-live="polite">
+      {text}
+    </div>
+  );
+}
+
+function MemberList({ members, ownerId, onClose }: { members: UserSummary[]; ownerId: string; onClose?: () => void }) {
+  return (
+    <div className="flex h-full flex-col">
+      <div className="flex items-center justify-between px-4 pt-4 pb-2">
+        <h2 className="text-xs font-semibold tracking-wide text-zinc-500 uppercase">Here now · {members.length}</h2>
+        {onClose && (
+          <IconButton label="Close" onClick={onClose} className="size-8">
+            <X className="size-4" />
+          </IconButton>
+        )}
+      </div>
+      <ul className="scrollbar-thin flex-1 overflow-y-auto px-2 pb-4">
+        {members.map((member) => (
+          <li key={member.id}>
+            <Link
+              to={`/u/${member.username}`}
+              className="flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-sm text-zinc-200 hover:bg-ink-800"
+            >
+              <span className="relative">
+                <Avatar user={member} size="sm" />
+                <span className="absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-ink-950 bg-emerald-400" aria-hidden />
+              </span>
+              <span className="truncate">{member.username}</span>
+              {member.id === ownerId && <Crown className="size-3.5 shrink-0 text-amber-400" aria-label="Room owner" />}
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+type InviteState = { state: 'sending' } | { state: 'sent' } | { state: 'error'; message: string };
+
+function InviteDialog({ room, open, onClose }: { room: RoomSummary; open: boolean; onClose: () => void }) {
+  const friends = useFriends();
+  const [invites, setInvites] = useState<Record<string, InviteState>>({});
+
+  const invite = async (friend: Friend) => {
+    setInvites((current) => ({ ...current, [friend.id]: { state: 'sending' } }));
+    try {
+      await api<void>(`/rooms/${room.id}/invites`, { method: 'POST', json: { username: friend.username } });
+      setInvites((current) => ({ ...current, [friend.id]: { state: 'sent' } }));
+    } catch (error) {
+      setInvites((current) => ({ ...current, [friend.id]: { state: 'error', message: errorMessage(error) } }));
+    }
+  };
+
+  const list = [...(friends.data?.friends ?? [])].sort(
+    (a, b) => Number(b.online) - Number(a.online) || a.username.localeCompare(b.username),
+  );
+
+  return (
+    <Modal open={open} onClose={onClose} title="Invite friends">
+      {room.isPrivate && <p className="-mt-2 text-sm text-zinc-400">Friends you invite can join without the password.</p>}
+      {friends.isPending ? (
+        <Spinner />
+      ) : list.length === 0 ? (
+        <p className="py-6 text-center text-sm text-zinc-400">
+          You haven't added any friends yet.{' '}
+          <Link to="/friends" className="text-violet-300 hover:text-violet-200">
+            Find some
+          </Link>
+        </p>
+      ) : (
+        <ul className="scrollbar-thin -mx-2 max-h-80 overflow-y-auto">
+          {list.map((friend) => {
+            const status = invites[friend.id];
+            return (
+              <li key={friend.id} className="flex items-center gap-3 rounded-lg px-2 py-2 hover:bg-ink-800">
+                <span className="relative">
+                  <Avatar user={friend} size="sm" />
+                  {friend.online && (
+                    <span className="absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-ink-850 bg-emerald-400" aria-hidden />
+                  )}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm">{friend.username}</p>
+                  {status?.state === 'error' && <p className="text-xs text-rose-400">{status.message}</p>}
+                </div>
+                <Button
+                  size="sm"
+                  variant={status?.state === 'sent' ? 'secondary' : 'primary'}
+                  loading={status?.state === 'sending'}
+                  disabled={status?.state === 'sent'}
+                  onClick={() => void invite(friend)}
+                >
+                  {status?.state === 'sent' ? 'Invited' : 'Invite'}
+                </Button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </Modal>
+  );
+}

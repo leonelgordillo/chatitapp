@@ -1,0 +1,102 @@
+import {
+  changePasswordSchema,
+  loginSchema,
+  registerSchema,
+  updatePreferencesSchema,
+} from '@chatit/shared';
+import { eq } from 'drizzle-orm';
+import type { FastifyInstance } from 'fastify';
+import { clearSessionCookie, requireUser, startSession } from '../auth/hooks';
+import { hashPassword, verifyAgainstDummy, verifyPassword } from '../auth/password';
+import { deleteSession, deleteUserSessions, SESSION_COOKIE } from '../auth/sessions';
+import type { AppContext } from '../context';
+import { users } from '../db/schema';
+import { first, toMe } from '../lib/dto';
+import { badRequest, conflict, isUniqueViolation, parse, unauthorized } from '../lib/errors';
+import { storeMedia } from '../services/media';
+import { findUserByUsername } from '../services/users';
+
+const authRateLimit = { rateLimit: { max: 10, timeWindow: '1 minute' } };
+
+export function authRoutes(app: FastifyInstance, ctx: AppContext) {
+  app.post('/api/auth/register', { config: authRateLimit }, async (request, reply) => {
+    const input = parse(registerSchema, request.body);
+    const passwordHash = await hashPassword(input.password);
+    let user;
+    try {
+      user = first(
+        await ctx.db
+          .insert(users)
+          .values({ username: input.username, email: input.email.toLowerCase(), passwordHash })
+          .returning(),
+      );
+    } catch (error) {
+      if (isUniqueViolation(error)) throw conflict('That username or email is already taken');
+      throw error;
+    }
+    await startSession(ctx, reply, user.id);
+    const { passwordHash: _omit, ...sessionUser } = user;
+    return reply.code(201).send({ user: toMe(sessionUser) });
+  });
+
+  app.post('/api/auth/login', { config: authRateLimit }, async (request, reply) => {
+    const input = parse(loginSchema, request.body);
+    const user = await findUserByUsername(ctx.db, input.username);
+    const valid = user ? await verifyPassword(user.passwordHash, input.password) : await verifyAgainstDummy(input.password);
+    if (!user || !valid) throw unauthorized('Wrong username or password');
+    await startSession(ctx, reply, user.id);
+    const { passwordHash: _omit, ...sessionUser } = user;
+    return { user: toMe(sessionUser) };
+  });
+
+  app.post('/api/auth/logout', async (request, reply) => {
+    await deleteSession(ctx.db, request.cookies[SESSION_COOKIE]);
+    clearSessionCookie(reply);
+    return reply.code(204).send();
+  });
+
+  app.get('/api/auth/me', async (request) => ({ user: toMe(requireUser(request)) }));
+
+  app.patch('/api/me', async (request) => {
+    const me = requireUser(request);
+    const changes = parse(updatePreferencesSchema, request.body);
+    if (Object.keys(changes).length === 0) return { user: toMe(me) };
+    const { passwordHash: _omit, ...updated } = first(
+      await ctx.db.update(users).set(changes).where(eq(users.id, me.id)).returning(),
+    );
+    return { user: toMe(updated) };
+  });
+
+  app.post('/api/me/password', { config: authRateLimit }, async (request, reply) => {
+    const me = requireUser(request);
+    const input = parse(changePasswordSchema, request.body);
+    const [row] = await ctx.db.select({ passwordHash: users.passwordHash }).from(users).where(eq(users.id, me.id));
+    if (!row || !(await verifyPassword(row.passwordHash, input.currentPassword))) {
+      throw badRequest('Your current password is incorrect');
+    }
+    await ctx.db
+      .update(users)
+      .set({ passwordHash: await hashPassword(input.newPassword) })
+      .where(eq(users.id, me.id));
+    // Sign out every other device, then start a fresh session here.
+    await deleteUserSessions(ctx.db, me.id);
+    await startSession(ctx, reply, me.id);
+    return reply.code(204).send();
+  });
+
+  app.post('/api/me/avatar', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (request) => {
+    const me = requireUser(request);
+    const file = await request.file();
+    if (!file) throw badRequest('Choose an image to upload');
+    const upload = await storeMedia(ctx, me.id, await file.toBuffer(), {
+      allow: ['image'],
+      maxImageBytes: ctx.config.maxAvatarBytes,
+      maxVideoBytes: 0,
+    });
+    const avatarKey = upload.url.slice('/uploads/'.length);
+    const { passwordHash: _omit, ...updated } = first(
+      await ctx.db.update(users).set({ avatarKey }).where(eq(users.id, me.id)).returning(),
+    );
+    return { user: toMe(updated) };
+  });
+}
