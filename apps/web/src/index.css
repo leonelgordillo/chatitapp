@@ -1,0 +1,33 @@
+@import 'tailwindcss';
+
+@theme {
+  --color-ink-950: #0b0a14;
+  --color-ink-900: #11101d;
+  --color-ink-850: #161527;
+  --color-ink-800: #1c1a30;
+  --color-ink-700: #292643;
+  --color-ink-600: #3a365d;
+  --font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+  }
+  body {
+    @apply bg-ink-950 text-zinc-100 antialiased;
+  }
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-violet-400;
+  }
+  ::selection {
+    @apply bg-violet-500/40;
+  }
+}
+
+@layer utilities {
+  .scrollbar-thin {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-ink-600) transparent;
+  }
+}
