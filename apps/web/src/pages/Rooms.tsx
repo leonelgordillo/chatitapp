@@ -12,6 +12,7 @@ const filters = [
   { id: 'all', label: 'All' },
   { id: 'live', label: 'Live now' },
   { id: 'watch', label: 'Watch parties' },
+  { id: 'era', label: 'Era rooms' },
   { id: 'mine', label: 'Mine' },
 ] as const;
 
@@ -30,6 +31,7 @@ export function RoomsPage() {
       .filter((room) => {
         if (filter === 'live') return room.online > 0;
         if (filter === 'watch') return room.kind === 'youtube';
+        if (filter === 'era') return room.kind === 'era';
         if (filter === 'mine') return room.owner.id === me?.id;
         return true;
       })

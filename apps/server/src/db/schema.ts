@@ -25,12 +25,15 @@ export const users = pgTable(
     avatarKey: text('avatar_key'),
     allowInvites: boolean('allow_invites').notNull().default(true),
     showCreatedRooms: boolean('show_created_rooms').notNull().default(true),
+    /** Set for AI characters (e.g. "1980s:roxy"). They can't sign in, be friended or be invited. */
+    botKey: text('bot_key'),
     createdAt: createdAt(),
   },
   (t) => [
     // Case-insensitive uniqueness: "Alice" and "alice" are the same account.
     uniqueIndex('users_username_lower_idx').on(sql`lower(${t.username})`),
     uniqueIndex('users_email_lower_idx').on(sql`lower(${t.email})`),
+    uniqueIndex('users_bot_key_idx').on(t.botKey),
   ],
 );
 
@@ -53,8 +56,11 @@ export const rooms = pgTable(
   {
     id: text('id').primaryKey(),
     topic: text('topic').notNull(),
-    kind: text('kind', { enum: ['general', 'youtube'] }).notNull().default('general'),
+    kind: text('kind', { enum: ['general', 'youtube', 'era'] }).notNull().default('general'),
     youtubeId: text('youtube_id'),
+    /** Era rooms: the decade (e.g. "1980s") and the keys of the AI characters in the room. */
+    eraId: text('era_id'),
+    eraCast: text('era_cast').array(),
     ownerId: uuid('owner_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
@@ -163,6 +169,29 @@ export const notifications = pgTable(
     createdAt: createdAt(),
   },
   (t) => [index('notifications_user_idx').on(t.userId, t.createdAt)],
+);
+
+/**
+ * One row per Claude call made for an AI character, used for the daily spending
+ * limits and as an audit log. Costs are in millionths of a US dollar.
+ */
+export const aiUsage = pgTable(
+  'ai_usage',
+  {
+    id: bigserial('id', { mode: 'number' }).primaryKey(),
+    roomId: text('room_id').references(() => rooms.id, { onDelete: 'set null' }),
+    botId: uuid('bot_id').references(() => users.id, { onDelete: 'set null' }),
+    /** The model that produced the reply (a fallback model if the first one declined). */
+    model: text('model').notNull(),
+    outcome: text('outcome', { enum: ['posted', 'refused', 'truncated', 'empty', 'failed'] }).notNull(),
+    inputTokens: integer('input_tokens').notNull().default(0),
+    outputTokens: integer('output_tokens').notNull().default(0),
+    cacheReadTokens: integer('cache_read_tokens').notNull().default(0),
+    cacheWriteTokens: integer('cache_write_tokens').notNull().default(0),
+    costMicros: integer('cost_micros').notNull().default(0),
+    createdAt: createdAt(),
+  },
+  (t) => [index('ai_usage_created_idx').on(t.createdAt), index('ai_usage_room_idx').on(t.roomId, t.createdAt)],
 );
 
 export type UserRow = typeof users.$inferSelect;

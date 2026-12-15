@@ -43,7 +43,8 @@ export function authRoutes(app: FastifyInstance, ctx: AppContext) {
     const input = parse(loginSchema, request.body);
     const user = await findUserByUsername(ctx.db, input.username);
     const valid = user ? await verifyPassword(user.passwordHash, input.password) : await verifyAgainstDummy(input.password);
-    if (!user || !valid) throw unauthorized('Wrong username or password');
+    // AI characters have no usable password, but refuse them outright too.
+    if (!user || !valid || user.botKey !== null) throw unauthorized('Wrong username or password');
     await startSession(ctx, reply, user.id);
     const { passwordHash: _omit, ...sessionUser } = user;
     return { user: toMe(sessionUser) };

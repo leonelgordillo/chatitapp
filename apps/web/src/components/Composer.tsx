@@ -23,11 +23,13 @@ function findYouTubeLink(text: string): string | undefined {
 interface ComposerProps {
   roomId: string;
   topic: string;
+  /** Replaces the default "Message <topic>" placeholder. */
+  placeholder?: string;
   onSend: (input: SendMessageInput) => Promise<unknown>;
   onTyping: () => void;
 }
 
-export function Composer({ roomId, topic, onSend, onTyping }: ComposerProps) {
+export function Composer({ roomId, topic, placeholder, onSend, onTyping }: ComposerProps) {
   const [text, setText] = useState('');
   const [attachment, setAttachment] = useState<PendingAttachment | null>(null);
   const [sending, setSending] = useState(false);
@@ -223,7 +225,7 @@ export function Composer({ roomId, topic, onSend, onTyping }: ComposerProps) {
           }}
           onKeyDown={onKeyDown}
           onPaste={onPaste}
-          placeholder={dragging ? 'Drop to attach' : `Message ${topic}`}
+          placeholder={dragging ? 'Drop to attach' : (placeholder ?? `Message ${topic}`)}
           aria-label="Message"
           className="scrollbar-thin max-h-[200px] min-h-9 flex-1 resize-none bg-transparent px-1 py-2 text-[15px] text-white placeholder:text-zinc-500 focus:outline-none"
         />

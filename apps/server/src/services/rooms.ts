@@ -1,12 +1,14 @@
 import { randomBytes } from 'node:crypto';
 import { extractYouTubeId, type CreateRoomInput, type RoomSummary } from '@chatit/shared';
-import { and, desc, eq } from 'drizzle-orm';
+import { and, arrayContains, desc, eq } from 'drizzle-orm';
+import { toRoomEra } from '../ai/bots';
+import { findEra, personaKey } from '../ai/eras';
 import { hashPassword, verifyPassword } from '../auth/password';
 import type { SessionUser } from '../auth/sessions';
 import type { AppContext } from '../context';
 import type { Db } from '../db/client';
 import { roomMembers, rooms, users, type RoomRow } from '../db/schema';
-import { first, toUserSummary } from '../lib/dto';
+import { first, summaryColumns, toUserSummary, type SummarySource } from '../lib/dto';
 import { badRequest, forbidden, isUniqueViolation, notFound } from '../lib/errors';
 import { areFriends } from './friends';
 import { notify } from './notifications';
@@ -27,11 +29,11 @@ export function generateRoomId(length = 10): string {
   return id;
 }
 
-const ownerColumns = { id: users.id, username: users.username, avatarKey: users.avatarKey };
+const ownerColumns = summaryColumns;
 
 export interface RoomAccess {
   room: RoomRow;
-  owner: { id: string; username: string; avatarKey: string | null };
+  owner: SummarySource;
   hasAccess: boolean;
 }
 
@@ -54,6 +56,7 @@ export function toRoomSummary(ctx: AppContext, { room, owner, hasAccess }: RoomA
     topic: room.topic,
     kind: room.kind,
     youtubeId: room.youtubeId,
+    era: room.kind === 'era' && room.eraId ? toRoomEra(ctx.ai.bots, room.eraId, room.eraCast ?? []) : null,
     isPrivate: room.passwordHash !== null,
     owner: toUserSummary(owner),
     createdAt: room.createdAt.toISOString(),
@@ -62,13 +65,23 @@ export function toRoomSummary(ctx: AppContext, { room, owner, hasAccess }: RoomA
   };
 }
 
-export async function listRooms(ctx: AppContext, viewerId: string, ownerId?: string): Promise<RoomSummary[]> {
+/** Lists rooms, optionally only those owned by a user or with a given AI character in the cast. */
+export async function listRooms(
+  ctx: AppContext,
+  viewerId: string,
+  filter: { ownerId?: string; castKey?: string } = {},
+): Promise<RoomSummary[]> {
   const rows = await ctx.db
     .select({ room: rooms, owner: ownerColumns, role: roomMembers.role })
     .from(rooms)
     .innerJoin(users, eq(users.id, rooms.ownerId))
     .leftJoin(roomMembers, and(eq(roomMembers.roomId, rooms.id), eq(roomMembers.userId, viewerId)))
-    .where(ownerId ? eq(rooms.ownerId, ownerId) : undefined)
+    .where(
+      and(
+        filter.ownerId ? eq(rooms.ownerId, filter.ownerId) : undefined,
+        filter.castKey ? arrayContains(rooms.eraCast, [filter.castKey]) : undefined,
+      ),
+    )
     .orderBy(desc(rooms.createdAt))
     .limit(200);
   return rows.map((row) =>
@@ -83,6 +96,7 @@ export async function listRooms(ctx: AppContext, viewerId: string, ownerId?: str
 export async function createRoom(ctx: AppContext, owner: SessionUser, input: CreateRoomInput): Promise<RoomSummary> {
   const youtubeId = input.kind === 'youtube' ? extractYouTubeId(input.youtubeUrl ?? '') : null;
   if (input.kind === 'youtube' && !youtubeId) throw badRequest('Enter a valid YouTube video link');
+  const { eraId, eraCast } = input.kind === 'era' ? eraCastFor(ctx, input) : { eraId: null, eraCast: null };
   const passwordHash = input.password ? await hashPassword(input.password) : null;
 
   for (let attempt = 1; ; attempt++) {
@@ -92,7 +106,7 @@ export async function createRoom(ctx: AppContext, owner: SessionUser, input: Cre
         const created = first(
           await tx
             .insert(rooms)
-            .values({ id, topic: input.topic, kind: input.kind, youtubeId, ownerId: owner.id, passwordHash })
+            .values({ id, topic: input.topic, kind: input.kind, youtubeId, eraId, eraCast, ownerId: owner.id, passwordHash })
             .returning(),
         );
         await tx.insert(roomMembers).values({ roomId: id, userId: owner.id, role: 'owner' });
@@ -104,6 +118,20 @@ export async function createRoom(ctx: AppContext, owner: SessionUser, input: Cre
       throw error;
     }
   }
+}
+
+/** Checks an era room's decade and characters, returning what to store. */
+function eraCastFor(ctx: AppContext, input: CreateRoomInput): { eraId: string; eraCast: string[] } {
+  if (!ctx.ai.enabled) throw badRequest("AI characters aren't switched on for this server");
+  const era = findEra(input.eraId);
+  if (!era) throw badRequest('Pick a decade');
+  const eraCast = (input.cast ?? []).map((id) => {
+    const persona = era.personas.find((p) => p.id === id);
+    const key = persona && personaKey(era, persona);
+    if (!key || !ctx.ai.bots.get(key)) throw badRequest(`Pick characters from ${era.label}`);
+    return key;
+  });
+  return { eraId: era.id, eraCast };
 }
 
 /** Grants access to a room. Private rooms check the password server-side. */
@@ -127,6 +155,7 @@ export async function inviteToRoom(ctx: AppContext, inviter: SessionUser, roomId
   const invitee = await findUserByUsername(ctx.db, username);
   if (!invitee) throw notFound(`There's no user named ${username}`);
   if (invitee.id === inviter.id) throw badRequest("You can't invite yourself");
+  if (invitee.botKey !== null) throw badRequest("AI characters live in their rooms and can't be invited");
   if (!(await areFriends(ctx.db, inviter.id, invitee.id))) throw forbidden('You can only invite friends');
   if (!invitee.allowInvites) throw forbidden(`${invitee.username} isn't accepting room invites`);
 

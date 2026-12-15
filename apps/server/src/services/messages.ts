@@ -4,7 +4,7 @@ import type { SessionUser } from '../auth/sessions';
 import { roomChannel, type AppContext } from '../context';
 import type { Db } from '../db/client';
 import { messages, uploads, users } from '../db/schema';
-import { first, mediaUrl, toUserSummary } from '../lib/dto';
+import { first, mediaUrl, summaryColumns, toUserSummary } from '../lib/dto';
 import { badRequest } from '../lib/errors';
 
 /**
@@ -57,6 +57,7 @@ export async function createMessage(ctx: AppContext, author: SessionUser, input:
 export async function postMessage(ctx: AppContext, author: SessionUser, input: SendMessageInput) {
   const message = await createMessage(ctx, author, input);
   ctx.io.to(roomChannel(input.roomId)).emit('message:new', message);
+  ctx.ai.director?.onMessage(message, author);
   return message;
 }
 
@@ -69,7 +70,7 @@ export async function listMessages(
   const rows = await db
     .select({
       message: messages,
-      author: { id: users.id, username: users.username, avatarKey: users.avatarKey },
+      author: summaryColumns,
       upload: { storageKey: uploads.storageKey, mime: uploads.mime },
     })
     .from(messages)

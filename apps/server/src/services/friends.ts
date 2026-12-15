@@ -4,12 +4,12 @@ import type { SessionUser } from '../auth/sessions';
 import { userChannel, type AppContext } from '../context';
 import type { Db } from '../db/client';
 import { friendRequests, friendships, notifications, users } from '../db/schema';
-import { toUserSummary } from '../lib/dto';
+import { summaryColumns, toUserSummary } from '../lib/dto';
 import { badRequest, conflict, notFound } from '../lib/errors';
 import { notify } from './notifications';
 import { findUserByUsername } from './users';
 
-const userColumns = { id: users.id, username: users.username, avatarKey: users.avatarKey };
+const userColumns = summaryColumns;
 
 export async function areFriends(db: Db, userId: string, otherId: string): Promise<boolean> {
   const [row] = await db
@@ -59,6 +59,7 @@ export async function sendFriendRequest(ctx: AppContext, from: SessionUser, user
   const target = await findUserByUsername(ctx.db, username);
   if (!target) throw notFound(`There's no user named ${username}`);
   if (target.id === from.id) throw badRequest("You can't add yourself as a friend");
+  if (target.botKey !== null) throw badRequest(`${target.username} is an AI character and can't be added as a friend`);
   if (await areFriends(ctx.db, from.id, target.id)) throw conflict(`You and ${target.username} are already friends`);
 
   // If they already asked us, treat this as accepting their request.

@@ -1,10 +1,10 @@
-import type { ChatMessage } from '@chatit/shared';
+import type { BotStream, ChatMessage } from '@chatit/shared';
 import { ArrowDown, LoaderCircle, MessagesSquare } from 'lucide-react';
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { cn, formatDay, formatTime } from '../lib/format';
 import { MessageBody } from './Media';
-import { Avatar, EmptyState } from './ui';
+import { AiBadge, Avatar, EmptyState } from './ui';
 
 const GROUP_WINDOW_MS = 5 * 60 * 1000;
 const NEAR_BOTTOM_PX = 120;
@@ -26,9 +26,12 @@ interface MessageListProps {
   hasMore: boolean;
   loadingOlder: boolean;
   onLoadOlder: () => void;
+  /** AI characters' replies while they're being written. */
+  streams?: BotStream[];
+  emptyHint?: string;
 }
 
-export function MessageList({ messages, myId, hasMore, loadingOlder, onLoadOlder }: MessageListProps) {
+export function MessageList({ messages, myId, hasMore, loadingOlder, onLoadOlder, streams = [], emptyHint }: MessageListProps) {
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
@@ -105,9 +108,9 @@ export function MessageList({ messages, myId, hasMore, loadingOlder, onLoadOlder
             messages.length > 0 && <p className="py-6 text-center text-xs text-zinc-500">This is the start of the room.</p>
           )}
 
-          {messages.length === 0 && (
+          {messages.length === 0 && streams.length === 0 && (
             <EmptyState icon={<MessagesSquare className="size-10" />} title="No messages yet">
-              Say hi, drop an image or clip, or paste a YouTube link.
+              {emptyHint ?? 'Say hi, drop an image or clip, or paste a YouTube link.'}
             </EmptyState>
           )}
 
@@ -129,6 +132,9 @@ export function MessageList({ messages, myId, hasMore, loadingOlder, onLoadOlder
                 </Fragment>
               );
             })}
+            {streams.map((stream) => (
+              <StreamingRow key={stream.streamId} stream={stream} />
+            ))}
           </ol>
         </div>
       </div>
@@ -161,7 +167,7 @@ function MessageRow({ message, groupStart }: { message: ChatMessage; groupStart:
               <Avatar user={author} size="md" className="size-9" />
             </Link>
           ) : (
-            <Avatar user={{ id: 'deleted', username: '?', avatarUrl: null }} size="md" className="size-9" />
+            <Avatar user={{ id: 'deleted', username: '?', avatarUrl: null, isBot: false }} size="md" className="size-9" />
           )
         ) : (
           <time
@@ -176,9 +182,12 @@ function MessageRow({ message, groupStart }: { message: ChatMessage; groupStart:
         {groupStart && (
           <div className="flex items-baseline gap-2">
             {author ? (
-              <Link to={`/u/${author.username}`} className="text-sm font-semibold text-zinc-100 hover:underline">
-                {author.username}
-              </Link>
+              <>
+                <Link to={`/u/${author.username}`} className="text-sm font-semibold text-zinc-100 hover:underline">
+                  {author.username}
+                </Link>
+                {author.isBot && <AiBadge />}
+              </>
             ) : (
               <span className="text-sm font-semibold text-zinc-500">Deleted user</span>
             )}
@@ -189,6 +198,34 @@ function MessageRow({ message, groupStart }: { message: ChatMessage; groupStart:
         )}
         <div className="text-[15px] leading-relaxed text-zinc-200">
           <MessageBody message={message} />
+        </div>
+      </div>
+    </li>
+  );
+}
+
+/** A character's reply as it's being written; replaced by the saved message when it's done. */
+function StreamingRow({ stream }: { stream: BotStream }) {
+  const { bot, text } = stream;
+  return (
+    <li className="mt-3 flex gap-3 rounded-lg px-2 py-0.5 pt-1" aria-live="polite" aria-busy="true">
+      <div className="w-9 shrink-0">
+        <Avatar user={bot} size="md" className="size-9" />
+      </div>
+      <div className="min-w-0 flex-1">
+        <div className="flex items-baseline gap-2">
+          <span className="text-sm font-semibold text-zinc-100">{bot.username}</span>
+          <AiBadge />
+        </div>
+        <div className="text-[15px] leading-relaxed whitespace-pre-wrap text-zinc-200">
+          {text ? (
+            <>
+              {text}
+              <span className="ml-0.5 inline-block h-4 w-1.5 animate-pulse bg-violet-300/70 align-middle" aria-hidden />
+            </>
+          ) : (
+            <span className="text-sm text-zinc-500">{bot.username} is typing…</span>
+          )}
         </div>
       </div>
     </li>

@@ -14,6 +14,7 @@ import {
   sendFriendRequest,
 } from '../services/friends';
 import { deleteNotifications, listNotifications, markNotificationsRead } from '../services/notifications';
+import { toCharacterProfile } from '../ai/bots';
 import { listRooms } from '../services/rooms';
 import { findUserByUsername } from '../services/users';
 
@@ -77,12 +78,24 @@ export function socialRoutes(app: FastifyInstance, ctx: AppContext) {
     const user = params.success ? await findUserByUsername(ctx.db, params.data.username) : null;
     if (!user) throw notFound('User not found');
 
+    const summary = { ...toUserSummary(user), createdAt: user.createdAt.toISOString() };
+    if (user.botKey !== null) {
+      const bot = ctx.ai.bots.get(user.botKey);
+      return {
+        user: summary,
+        rooms: await listRooms(ctx, me.id, { castKey: user.botKey }),
+        isFriend: false,
+        character: bot ? toCharacterProfile(bot) : null,
+      };
+    }
+
     const isSelf = user.id === me.id;
     const showRooms = isSelf || user.showCreatedRooms;
     return {
-      user: { ...toUserSummary(user), createdAt: user.createdAt.toISOString() },
-      rooms: showRooms ? await listRooms(ctx, me.id, user.id) : null,
+      user: summary,
+      rooms: showRooms ? await listRooms(ctx, me.id, { ownerId: user.id }) : null,
       isFriend: !isSelf && (await areFriends(ctx.db, me.id, user.id)),
+      character: null,
     };
   });
 }

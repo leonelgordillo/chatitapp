@@ -1,5 +1,5 @@
 import { youtubeThumbnailUrl, type RoomSummary } from '@chatit/shared';
-import { CirclePlay, Hash, Lock, Users } from 'lucide-react';
+import { CirclePlay, Hash, Hourglass, Lock, Users } from 'lucide-react';
 import { Link } from 'react-router';
 import { hueOf, timeAgo } from '../lib/format';
 import { Avatar } from './ui';
@@ -22,6 +22,10 @@ export function RoomCard({ room }: { room: RoomSummary }) {
             loading="lazy"
             className="absolute inset-0 size-full object-cover opacity-80 transition-opacity group-hover:opacity-100"
           />
+        ) : room.era ? (
+          <span className="absolute right-4 bottom-1 text-5xl font-black tracking-tight text-white/15" aria-hidden>
+            {room.era.year}
+          </span>
         ) : (
           <Hash className="absolute right-4 bottom-2 size-16 text-white/10" aria-hidden />
         )}
@@ -35,6 +39,11 @@ export function RoomCard({ room }: { room: RoomSummary }) {
           {room.kind === 'youtube' && (
             <span className="inline-flex items-center gap-1 rounded-full bg-black/60 px-2 py-0.5 text-xs font-medium text-white backdrop-blur">
               <CirclePlay className="size-3 text-red-400" aria-hidden /> Watch party
+            </span>
+          )}
+          {room.era && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-black/60 px-2 py-0.5 text-xs font-medium text-white backdrop-blur">
+              <Hourglass className="size-3 text-amber-300" aria-hidden /> {room.era.label}
             </span>
           )}
         </div>

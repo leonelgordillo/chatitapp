@@ -1,11 +1,11 @@
 import { changePasswordSchema, type Me, type PublicProfile } from '@chatit/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Camera, Check, KeyRound, LoaderCircle, Lock, ShieldCheck, UserMinus, UserPlus } from 'lucide-react';
+import { Camera, Check, Hourglass, KeyRound, LoaderCircle, Lock, ShieldCheck, UserMinus, UserPlus } from 'lucide-react';
 import { useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router';
 import { RoomCard } from '../components/RoomCard';
 import { useToast } from '../components/Toaster';
-import { Avatar, Button, EmptyState, ErrorNotice, Field, Spinner } from '../components/ui';
+import { AiBadge, Avatar, Button, EmptyState, ErrorNotice, Field, Spinner } from '../components/ui';
 import { meKey, useMe } from '../hooks/auth';
 import { keys, useDocumentTitle, useFriendActions, useFriends, useProfile } from '../hooks/queries';
 import { api, ApiError, errorMessage, uploadFile } from '../lib/api';
@@ -36,7 +36,7 @@ export function ProfilePage() {
     );
   }
 
-  const { user, rooms } = profile.data;
+  const { user, rooms, character } = profile.data;
   const isSelf = user.id === me?.id;
   // Show my own avatar from the session so a new upload appears immediately.
   const shown = isSelf && me ? me : user;
@@ -46,14 +46,33 @@ export function ProfilePage() {
       <div className="flex flex-wrap items-center gap-5">
         <Avatar user={shown} size="lg" />
         <div className="min-w-0 flex-1">
-          <h1 className="truncate text-2xl font-bold tracking-tight">{user.username}</h1>
-          <p className="text-sm text-zinc-400">Joined {formatMonthYear(user.createdAt)}</p>
+          <h1 className="flex items-center gap-2 truncate text-2xl font-bold tracking-tight">
+            {user.username}
+            {user.isBot && <AiBadge className="text-xs" />}
+          </h1>
+          <p className="text-sm text-zinc-400">
+            {character ? character.tagline : `Joined ${formatMonthYear(user.createdAt)}`}
+          </p>
         </div>
-        {!isSelf && <FriendButton profile={profile.data} />}
+        {!isSelf && !user.isBot && <FriendButton profile={profile.data} />}
       </div>
 
+      {character && (
+        <section className="rounded-2xl border border-ink-700 bg-ink-900/60 p-5">
+          <p className="flex items-center gap-1.5 text-sm font-medium text-amber-300">
+            <Hourglass className="size-4" aria-hidden /> {character.era.label}, {character.era.year}
+          </p>
+          <p className="mt-2 text-zinc-200">{character.bio}</p>
+          <p className="mt-3 text-xs text-zinc-500">
+            {character.name} is an AI character played by Claude: an invented person of their time, not a real one.
+          </p>
+        </section>
+      )}
+
       <section>
-        <h2 className="mb-4 text-lg font-semibold">{isSelf ? 'Your rooms' : 'Rooms'}</h2>
+        <h2 className="mb-4 text-lg font-semibold">
+          {isSelf ? 'Your rooms' : character ? `Rooms ${character.name} hangs out in` : 'Rooms'}
+        </h2>
         {rooms === null ? (
           <p className="flex items-center gap-2 text-sm text-zinc-400">
             <Lock className="size-4" aria-hidden /> {user.username} keeps their rooms private.

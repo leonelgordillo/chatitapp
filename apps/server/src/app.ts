@@ -7,6 +7,9 @@ import rateLimit from '@fastify/rate-limit';
 import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyError, type FastifyInstance, type FastifyReply, type FastifyServerOptions } from 'fastify';
 import { Server } from 'socket.io';
+import { seedBots } from './ai/bots';
+import { claudeGenerator, type ReplyGenerator } from './ai/claude';
+import { Director, type DirectorOptions } from './ai/director';
 import { registerSessionHook } from './auth/hooks';
 import type { Config } from './config';
 import type { AppContext, ChatServer } from './context';
@@ -15,6 +18,7 @@ import { forbidden, HttpError } from './lib/errors';
 import { Presence } from './realtime/presence';
 import { setupRealtime } from './realtime/socket';
 import { authRoutes } from './routes/auth';
+import { eraRoutes } from './routes/eras';
 import { roomRoutes } from './routes/rooms';
 import { socialRoutes } from './routes/social';
 import { uploadRoutes } from './routes/uploads';
@@ -46,9 +50,16 @@ function loggerOptions(config: Config): FastifyServerOptions['logger'] {
   };
 }
 
-export async function buildApp(config: Config): Promise<FastifyInstance> {
+/** Test seams for the AI characters. */
+export interface AppDeps {
+  replyGenerator?: ReplyGenerator;
+  director?: Partial<DirectorOptions>;
+}
+
+export async function buildApp(config: Config, deps: AppDeps = {}): Promise<FastifyInstance> {
   const app = Fastify({ logger: loggerOptions(config), trustProxy: config.trustProxy, bodyLimit: 256 * 1024 });
   const database = await openDatabase(config);
+  const bots = await seedBots(database.db, app.log);
 
   const io: ChatServer = new Server(app.server, {
     serveClient: false,
@@ -57,7 +68,17 @@ export async function buildApp(config: Config): Promise<FastifyInstance> {
       callback(null, isAllowedOrigin(req.headers.origin, req.headers.host, config.allowedOrigins)),
   });
 
-  const ctx: AppContext = { config, db: database.db, io, presence: new Presence(), log: app.log };
+  const ctx: AppContext = {
+    config,
+    db: database.db,
+    io,
+    presence: new Presence(),
+    log: app.log,
+    ai: { enabled: config.ai.enabled, bots, director: null },
+  };
+  if (config.ai.enabled) {
+    ctx.ai.director = new Director(ctx, deps.replyGenerator ?? claudeGenerator(), deps.director);
+  }
   app.decorate('ctx', ctx);
 
   await app.register(cookie);
@@ -105,6 +126,7 @@ export async function buildApp(config: Config): Promise<FastifyInstance> {
   });
 
   authRoutes(app, ctx);
+  eraRoutes(app, ctx);
   roomRoutes(app, ctx);
   socialRoutes(app, ctx);
   uploadRoutes(app, ctx);
@@ -157,6 +179,7 @@ export async function buildApp(config: Config): Promise<FastifyInstance> {
   setupRealtime(app, ctx);
 
   app.addHook('preClose', async () => {
+    await ctx.ai.director?.close();
     io.local.disconnectSockets(true);
   });
   app.addHook('onClose', async () => {

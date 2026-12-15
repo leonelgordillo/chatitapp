@@ -51,7 +51,7 @@ describe('generateRoomId', () => {
 });
 
 describe('Presence', () => {
-  const alice = { id: 'a', username: 'alice', avatarUrl: null };
+  const alice = { id: 'a', username: 'alice', avatarUrl: null, isBot: false };
 
   it('tracks connections per user', () => {
     const presence = new Presence();

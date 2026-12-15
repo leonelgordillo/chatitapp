@@ -1,6 +1,6 @@
 import type { ChatMessage } from '@chatit/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, render, screen, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -9,7 +9,7 @@ import { Toaster } from './components/Toaster';
 import { meKey } from './hooks/auth';
 import { RealtimeProvider } from './hooks/realtime';
 import { setUnauthorizedHandler } from './lib/api';
-import { alice, FakeSocket, lockedRoom, lofiRoom, me, message, mockApi } from './test/fixtures';
+import { alice, eras, FakeSocket, lockedRoom, lofiRoom, mallRoom, me, message, mockApi, roxy } from './test/fixtures';
 
 const sockets = vi.hoisted(() => ({ current: null as unknown }));
 vi.mock('./lib/socket', () => ({ getSocket: () => sockets.current }));
@@ -181,5 +181,100 @@ describe('a chat room', () => {
     mockApi({ ...signedIn, 'GET /api/rooms/NoSuchRoom': () => [404, { error: 'Room not found' }] });
     renderApp('/r/NoSuchRoom');
     expect(await screen.findByRole('heading', { name: 'Room not found' })).toBeTruthy();
+  });
+});
+
+describe('an era room', () => {
+  function openMall() {
+    mockApi({
+      ...signedIn,
+      [`GET /api/rooms/${mallRoom.id}`]: () => [200, { room: mallRoom }],
+      [`GET /api/rooms/${mallRoom.id}/messages`]: () => [200, { messages: [], hasMore: false }],
+    });
+    socket.ack.mockImplementation(async (event: string) =>
+      event === 'room:join' ? { ok: true, users: [me] } : { ok: false, error: 'unexpected' },
+    );
+    renderApp(`/r/${mallRoom.id}`);
+  }
+
+  it('shows the decade, the characters, and how to talk to them', async () => {
+    openMall();
+    expect(await screen.findByText(/The Eighties, 1985/)).toBeTruthy();
+    const people = screen.getAllByRole('complementary', { name: 'People here' })[0]!;
+    expect(within(people).getByText('Characters · 2')).toBeTruthy();
+    expect(within(people).getByText('Roxy_85')).toBeTruthy();
+    expect(within(people).getByText(roxy.tagline)).toBeTruthy();
+    expect(screen.getByRole('textbox', { name: 'Message' }).getAttribute('placeholder')).toContain('@Roxy');
+  });
+
+  it("streams a character's reply, then swaps in the saved message", async () => {
+    openMall();
+    await screen.findByText(/The Eighties, 1985/);
+    const stream = { roomId: mallRoom.id, streamId: 's1', bot: roxy };
+
+    act(() => socket.fire('bot:stream', { ...stream, text: '' }));
+    expect(await screen.findByText('Roxy_85 is typing…')).toBeTruthy();
+
+    act(() => socket.fire('bot:stream', { ...stream, text: 'Like, totally' }));
+    expect(await screen.findByText('Like, totally')).toBeTruthy();
+    // Streams for other rooms are ignored.
+    act(() => socket.fire('bot:stream', { ...stream, roomId: 'OtherRoom1', streamId: 's2', text: 'elsewhere' }));
+
+    act(() => {
+      socket.fire('message:new', message({ id: 9, roomId: mallRoom.id, author: roxy, body: 'Like, totally tubular!' }));
+      socket.fire('bot:stream:end', { roomId: mallRoom.id, streamId: 's1', messageId: 9 });
+    });
+    const saved = await screen.findByText('Like, totally tubular!');
+    expect(screen.queryByText('Like, totally')).toBeNull();
+    expect(screen.queryByText('elsewhere')).toBeNull();
+    // The saved message carries the AI badge next to the character's name.
+    const row = saved.closest('li')!;
+    expect(within(row).getByTitle('AI character')).toBeTruthy();
+  });
+
+  it('removes a reply the character dropped', async () => {
+    openMall();
+    await screen.findByText(/The Eighties, 1985/);
+    act(() => socket.fire('bot:stream', { roomId: mallRoom.id, streamId: 's3', bot: roxy, text: 'I was going to' }));
+    expect(await screen.findByText('I was going to')).toBeTruthy();
+    act(() => socket.fire('bot:stream:end', { roomId: mallRoom.id, streamId: 's3', messageId: null }));
+    expect(screen.queryByText('I was going to')).toBeNull();
+  });
+});
+
+describe('creating an era room', () => {
+  it('picks a decade and characters and sends them to the server', async () => {
+    const api = mockApi({
+      ...signedIn,
+      'GET /api/eras': () => [200, eras],
+      'POST /api/rooms': () => [201, { room: mallRoom }],
+      [`GET /api/rooms/${mallRoom.id}`]: () => [200, { room: mallRoom }],
+      [`GET /api/rooms/${mallRoom.id}/messages`]: () => [200, { messages: [], hasMore: false }],
+    });
+    renderApp('/rooms/new');
+    const user = userEvent.setup();
+    const eraOption = await screen.findByRole('radio', { name: /Era room/ });
+    await waitFor(() => expect((eraOption as HTMLButtonElement).disabled).toBe(false));
+    await user.click(eraOption);
+
+    // The first decade is picked, with its first three characters.
+    expect((screen.getByLabelText('Topic') as HTMLInputElement).value).toBe('The Eighties');
+    await user.click(screen.getByRole('radio', { name: /The Fifties/ }));
+    expect((screen.getByLabelText('Topic') as HTMLInputElement).value).toBe('The Eighties'); // a topic you have stays
+    expect(screen.getByRole('checkbox', { name: /Dottie/ })).toHaveProperty('checked', true);
+    await user.click(screen.getByRole('checkbox', { name: /Rusty/ }));
+    await user.click(screen.getByRole('button', { name: 'Create room' }));
+    expect(screen.getByText('Pick at least 2 characters')).toBeTruthy();
+
+    await user.click(screen.getByRole('checkbox', { name: /Rusty/ }));
+    await user.click(screen.getByRole('button', { name: 'Create room' }));
+    await waitFor(() => expect(api.mock.calls.some(([url, init]) => url === '/api/rooms' && init?.method === 'POST')).toBe(true));
+    const post = api.mock.calls.find(([url, init]) => url === '/api/rooms' && init?.method === 'POST');
+    expect(JSON.parse(String(post?.[1]?.body))).toEqual({
+      topic: 'The Eighties',
+      kind: 'era',
+      eraId: '1950s',
+      cast: ['dottie', 'rusty'],
+    });
   });
 });

@@ -1,23 +1,39 @@
-import { createRoomSchema, extractYouTubeId, type CreateRoomInput, type RoomKind, type RoomSummary } from '@chatit/shared';
+import {
+  createRoomSchema,
+  ERA_CAST_MAX,
+  extractYouTubeId,
+  type CreateRoomInput,
+  type EraSummary,
+  type RoomKind,
+  type RoomSummary,
+} from '@chatit/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { CirclePlay, Hash, Lock } from 'lucide-react';
+import { CirclePlay, Hash, Hourglass, Lock } from 'lucide-react';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 import { YouTubeEmbed } from '../components/Media';
-import { Button, ErrorNotice, Field } from '../components/ui';
-import { keys, useDocumentTitle } from '../hooks/queries';
+import { AiBadge, Button, ErrorNotice, Field } from '../components/ui';
+import { keys, useDocumentTitle, useEras } from '../hooks/queries';
 import { api, errorMessage } from '../lib/api';
 import { cn, issuesByField } from '../lib/format';
 
-function KindOption(props: { active: boolean; onClick: () => void; icon: ReactNode; title: string; text: string }) {
+function KindOption(props: {
+  active: boolean;
+  onClick: () => void;
+  icon: ReactNode;
+  title: string;
+  text: string;
+  disabled?: boolean;
+}) {
   return (
     <button
       type="button"
       role="radio"
       aria-checked={props.active}
       onClick={props.onClick}
+      disabled={props.disabled}
       className={cn(
-        'flex flex-1 items-start gap-3 rounded-xl border p-3 text-left transition-colors',
+        'flex flex-1 items-start gap-3 rounded-xl border p-3 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50',
         props.active ? 'border-violet-500 bg-violet-500/10' : 'border-ink-600 hover:border-ink-600 hover:bg-ink-800',
       )}
     >
@@ -39,7 +55,20 @@ export function CreateRoomPage() {
   const [youtubeUrl, setYoutubeUrl] = useState('');
   const [isPrivate, setIsPrivate] = useState(false);
   const [password, setPassword] = useState('');
+  const [eraId, setEraId] = useState('');
+  const [cast, setCast] = useState<string[]>([]);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const eras = useEras();
+  const aiEnabled = eras.data?.enabled ?? false;
+  const era = eras.data?.eras.find((e) => e.id === eraId);
+
+  const pickEra = (next: EraSummary) => {
+    setEraId(next.id);
+    setCast(next.characters.slice(0, 3).map((c) => c.id));
+    if (!topic.trim()) setTopic(next.label);
+  };
+  const toggleCharacter = (id: string) =>
+    setCast((current) => (current.includes(id) ? current.filter((c) => c !== id) : [...current, id]));
 
   const create = useMutation({
     mutationFn: (input: CreateRoomInput) => api<{ room: RoomSummary }>('/rooms', { method: 'POST', json: input }),
@@ -56,6 +85,7 @@ export function CreateRoomPage() {
       topic,
       kind,
       ...(kind === 'youtube' ? { youtubeUrl } : {}),
+      ...(kind === 'era' ? { eraId, cast } : {}),
       ...(isPrivate ? { password } : {}),
     });
     if (!parsed.success) return setErrors(issuesByField(parsed.error.issues));
@@ -86,7 +116,7 @@ export function CreateRoomPage() {
 
         <div className="flex flex-col gap-2" role="radiogroup" aria-label="Room type">
           <span className="text-sm font-medium text-zinc-300">Type</span>
-          <div className="flex flex-col gap-2 sm:flex-row">
+          <div className="grid gap-2 sm:grid-cols-3">
             <KindOption
               active={kind === 'general'}
               onClick={() => setKind('general')}
@@ -100,6 +130,18 @@ export function CreateRoomPage() {
               icon={<CirclePlay className="size-5" />}
               title="Watch party"
               text="Chat around a pinned YouTube video."
+            />
+            <KindOption
+              active={kind === 'era'}
+              onClick={() => {
+                setKind('era');
+                const firstEra = eras.data?.eras[0];
+                if (!eraId && firstEra) pickEra(firstEra);
+              }}
+              disabled={!aiEnabled}
+              icon={<Hourglass className="size-5" />}
+              title="Era room"
+              text={aiEnabled ? 'Hang out in another decade with AI characters.' : "AI characters aren't switched on here."}
             />
           </div>
         </div>
@@ -115,6 +157,67 @@ export function CreateRoomPage() {
               error={errors.youtubeUrl}
             />
             {videoId && <YouTubeEmbed videoId={videoId} />}
+          </div>
+        )}
+
+        {kind === 'era' && eras.data && (
+          <div className="flex flex-col gap-4">
+            <fieldset className="flex flex-col gap-2">
+              <legend className="mb-2 text-sm font-medium text-zinc-300">Decade</legend>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                {eras.data.eras.map((option) => (
+                  <label
+                    key={option.id}
+                    className={cn(
+                      'cursor-pointer rounded-xl border p-3 text-sm transition-colors',
+                      option.id === eraId ? 'border-amber-400 bg-amber-400/10' : 'border-ink-600 hover:bg-ink-800',
+                    )}
+                  >
+                    <input type="radio" name="era" className="sr-only" checked={option.id === eraId} onChange={() => pickEra(option)} />
+                    <span className="block font-semibold">{option.label}</span>
+                    <span className="block text-xs text-zinc-400">Set in {option.year}</span>
+                  </label>
+                ))}
+              </div>
+              {errors.eraId && <p className="text-xs text-rose-400">{errors.eraId}</p>}
+              {era && <p className="text-sm text-zinc-400">{era.blurb}</p>}
+            </fieldset>
+
+            {era && (
+              <fieldset className="flex flex-col gap-2">
+                <legend className="mb-2 text-sm font-medium text-zinc-300">
+                  Characters <span className="font-normal text-zinc-500">(pick 2 to {ERA_CAST_MAX})</span>
+                </legend>
+                {era.characters.map((character) => {
+                  const checked = cast.includes(character.id);
+                  return (
+                    <label
+                      key={character.id}
+                      className="flex cursor-pointer items-center gap-3 rounded-lg border border-ink-700 px-3 py-2 hover:bg-ink-800"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        disabled={!checked && cast.length >= ERA_CAST_MAX}
+                        onChange={() => toggleCharacter(character.id)}
+                        className="size-4 accent-violet-500"
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-center gap-1.5 text-sm font-medium">
+                          {character.name} <AiBadge />
+                        </span>
+                        <span className="block text-xs text-zinc-400">{character.tagline}</span>
+                      </span>
+                    </label>
+                  );
+                })}
+                {errors.cast && <p className="text-xs text-rose-400">{errors.cast}</p>}
+                <p className="text-xs text-zinc-500">
+                  The characters are AI, powered by Claude. They're invented people of their time, not real ones, and they speak when
+                  you @mention them, ask a question, or the room goes quiet.
+                </p>
+              </fieldset>
+            )}
           </div>
         )}
 

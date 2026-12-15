@@ -1,4 +1,4 @@
-import type { AppNotification, FriendsState, PublicProfile, RoomSummary } from '@chatit/shared';
+import type { AppNotification, ErasResponse, FriendsState, PublicProfile, RoomSummary } from '@chatit/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import { useToast } from '../components/Toaster';
@@ -11,7 +11,17 @@ export const keys = {
   notifications: ['notifications'] as const,
   profiles: ['profile'] as const,
   profile: (username: string) => ['profile', username.toLowerCase()] as const,
+  eras: ['eras'] as const,
 };
+
+/** The decades and characters era rooms can be created with. They only change on deploy. */
+export function useEras() {
+  return useQuery({
+    queryKey: keys.eras,
+    queryFn: () => api<ErasResponse>('/eras'),
+    staleTime: Infinity,
+  });
+}
 
 export function useRooms() {
   return useQuery({

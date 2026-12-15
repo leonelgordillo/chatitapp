@@ -122,6 +122,21 @@ export function Avatar({ user, size = 'sm', className }: { user: UserSummary; si
   );
 }
 
+/** Marks an AI character wherever its name appears. */
+export function AiBadge({ className }: { className?: string }) {
+  return (
+    <span
+      title="AI character"
+      className={cn(
+        'inline-flex shrink-0 items-center rounded bg-violet-500/20 px-1 py-px text-[10px] leading-none font-semibold tracking-wide text-violet-200 uppercase',
+        className,
+      )}
+    >
+      AI
+    </span>
+  );
+}
+
 export function Badge({ children, className }: { children: ReactNode; className?: string }) {
   return (
     <span className={cn('inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium', className)}>

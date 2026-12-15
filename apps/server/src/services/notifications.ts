@@ -3,12 +3,12 @@ import { and, desc, eq, isNull } from 'drizzle-orm';
 import { userChannel, type AppContext } from '../context';
 import type { Db } from '../db/client';
 import { notifications, rooms, users } from '../db/schema';
-import { first, toUserSummary } from '../lib/dto';
+import { first, summaryColumns, toUserSummary, type SummarySource } from '../lib/dto';
 
 interface NotifyParams {
   userId: string;
   type: NotificationType;
-  actor: { id: string; username: string; avatarKey: string | null };
+  actor: SummarySource;
   room?: { id: string; topic: string };
 }
 
@@ -45,7 +45,7 @@ export async function listNotifications(db: Db, userId: string): Promise<AppNoti
   const rows = await db
     .select({
       notification: notifications,
-      actor: { id: users.id, username: users.username, avatarKey: users.avatarKey },
+      actor: summaryColumns,
       room: { id: rooms.id, topic: rooms.topic },
     })
     .from(notifications)

@@ -13,6 +13,7 @@
     "db:generate": "drizzle-kit generate"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.21.0",
     "@chatit/shared": "*",
     "@electric-sql/pglite": "^0.6.3",
     "@fastify/cookie": "^11.1.5",

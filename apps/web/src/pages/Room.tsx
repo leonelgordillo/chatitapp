@@ -1,12 +1,12 @@
-import type { Friend, Me, RoomSummary, UserSummary } from '@chatit/shared';
+import type { BotCharacter, Friend, Me, RoomSummary, UserSummary } from '@chatit/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, CirclePlay, Crown, Lock, MessagesSquare, UserPlus, Users, X } from 'lucide-react';
+import { ArrowLeft, CirclePlay, Crown, Hourglass, Lock, MessagesSquare, UserPlus, Users, X } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router';
 import { Composer } from '../components/Composer';
 import { YouTubeEmbed } from '../components/Media';
 import { MessageList } from '../components/MessageList';
-import { Avatar, Button, EmptyState, ErrorNotice, Field, IconButton, Modal, Spinner } from '../components/ui';
+import { AiBadge, Avatar, Button, EmptyState, ErrorNotice, Field, IconButton, Modal, Spinner } from '../components/ui';
 import { useMe } from '../hooks/auth';
 import { keys, useDocumentTitle, useFriends, useRoom } from '../hooks/queries';
 import { useRoomChat, type TypingUser } from '../hooks/useRoomChat';
@@ -101,6 +101,8 @@ function ChatRoom({ room, me }: { room: RoomSummary; me: Me }) {
   const [inviteOpen, setInviteOpen] = useState(false);
   const [videoOpen, setVideoOpen] = useState(true);
   const pinnedVideo = room.kind === 'youtube' ? room.youtubeId : null;
+  const cast = room.era?.cast ?? [];
+  const firstName = cast[0]?.name;
 
   return (
     <div className="flex h-full">
@@ -115,6 +117,11 @@ function ChatRoom({ room, me }: { room: RoomSummary; me: Me }) {
               <span className="truncate">{room.topic}</span>
             </h1>
             <p className="truncate text-xs text-zinc-500">
+              {room.era && (
+                <span className="mr-1.5 inline-flex items-center gap-1 text-amber-300/90">
+                  <Hourglass className="size-3" aria-hidden /> {room.era.label}, {room.era.year} ·
+                </span>
+              )}
               by{' '}
               <Link to={`/u/${room.owner.username}`} className="hover:text-zinc-300 hover:underline">
                 {room.owner.username}
@@ -131,7 +138,7 @@ function ChatRoom({ room, me }: { room: RoomSummary; me: Me }) {
           </IconButton>
           <button
             onClick={() => setMembersOpen(true)}
-            aria-label={`${chat.members.length} people here`}
+            aria-label={`${chat.members.length} people here${cast.length ? `, ${cast.length} characters` : ''}`}
             className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-sm text-zinc-300 hover:bg-ink-700 lg:hidden"
           >
             <Users className="size-4" aria-hidden /> {chat.members.length}
@@ -157,22 +164,34 @@ function ChatRoom({ room, me }: { room: RoomSummary; me: Me }) {
             hasMore={chat.hasMore}
             loadingOlder={chat.loadingOlder}
             onLoadOlder={() => void chat.loadOlder()}
+            streams={chat.streams}
+            emptyHint={
+              firstName
+                ? `It's ${room.era?.year}. Say hi, or @${firstName} to talk to a character.`
+                : undefined
+            }
           />
         )}
 
         <TypingIndicator typing={chat.typing} />
-        <Composer roomId={room.id} topic={room.topic} onSend={chat.send} onTyping={chat.notifyTyping} />
+        <Composer
+          roomId={room.id}
+          topic={room.topic}
+          placeholder={firstName ? `Message ${room.topic} (@${firstName} to talk to a character)` : undefined}
+          onSend={chat.send}
+          onTyping={chat.notifyTyping}
+        />
       </section>
 
       <aside className="hidden w-60 shrink-0 border-l border-ink-700 lg:block" aria-label="People here">
-        <MemberList members={chat.members} ownerId={room.owner.id} />
+        <MemberList members={chat.members} cast={cast} ownerId={room.owner.id} />
       </aside>
 
       {membersOpen && (
         <div className="fixed inset-0 z-40 lg:hidden">
           <div className="absolute inset-0 bg-black/60" onClick={() => setMembersOpen(false)} aria-hidden />
           <aside className="absolute inset-y-0 right-0 w-72 max-w-[85vw] border-l border-ink-700 bg-ink-950 shadow-2xl" aria-label="People here">
-            <MemberList members={chat.members} ownerId={room.owner.id} onClose={() => setMembersOpen(false)} />
+            <MemberList members={chat.members} cast={cast} ownerId={room.owner.id} onClose={() => setMembersOpen(false)} />
           </aside>
         </div>
       )}
@@ -195,7 +214,17 @@ function TypingIndicator({ typing }: { typing: TypingUser[] }) {
   );
 }
 
-function MemberList({ members, ownerId, onClose }: { members: UserSummary[]; ownerId: string; onClose?: () => void }) {
+function MemberList({
+  members,
+  cast,
+  ownerId,
+  onClose,
+}: {
+  members: UserSummary[];
+  cast: BotCharacter[];
+  ownerId: string;
+  onClose?: () => void;
+}) {
   return (
     <div className="flex h-full flex-col">
       <div className="flex items-center justify-between px-4 pt-4 pb-2">
@@ -222,6 +251,30 @@ function MemberList({ members, ownerId, onClose }: { members: UserSummary[]; own
             </Link>
           </li>
         ))}
+        {cast.length > 0 && (
+          <>
+            <li className="px-2 pt-4 pb-2">
+              <h2 className="text-xs font-semibold tracking-wide text-zinc-500 uppercase">Characters · {cast.length}</h2>
+            </li>
+            {cast.map((character) => (
+              <li key={character.id}>
+                <Link
+                  to={`/u/${character.username}`}
+                  className="flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-sm text-zinc-200 hover:bg-ink-800"
+                >
+                  <Avatar user={character} size="sm" />
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-center gap-1.5">
+                      <span className="truncate">{character.username}</span>
+                      <AiBadge />
+                    </span>
+                    <span className="block truncate text-xs text-zinc-500">{character.tagline}</span>
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </>
+        )}
       </ul>
     </div>
   );

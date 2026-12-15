@@ -1,6 +1,8 @@
 import type { ClientToServerEvents, ServerToClientEvents } from '@chatit/shared';
 import type { FastifyBaseLogger } from 'fastify';
 import type { Server } from 'socket.io';
+import type { BotRegistry } from './ai/bots';
+import type { Director } from './ai/director';
 import type { SessionUser } from './auth/sessions';
 import type { Config } from './config';
 import type { Db } from './db/client';
@@ -12,6 +14,14 @@ export interface SocketData {
 
 export type ChatServer = Server<ClientToServerEvents, ServerToClientEvents, Record<string, never>, SocketData>;
 
+export interface AiContext {
+  /** Whether era rooms can be created and their characters talk. */
+  enabled: boolean;
+  bots: BotRegistry;
+  /** Decides when characters speak; null when AI is switched off. */
+  director: Director | null;
+}
+
 /** Everything route handlers, socket handlers and services need. */
 export interface AppContext {
   config: Config;
@@ -19,6 +29,7 @@ export interface AppContext {
   io: ChatServer;
   presence: Presence;
   log: FastifyBaseLogger;
+  ai: AiContext;
 }
 
 export const roomChannel = (roomId: string) => `room:${roomId}`;

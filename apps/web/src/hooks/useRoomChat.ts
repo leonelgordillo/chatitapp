@@ -1,4 +1,4 @@
-import type { ChatMessage, MessagePage, RoomPresence, SendMessageInput, UserSummary } from '@chatit/shared';
+import type { BotStream, BotStreamEnd, ChatMessage, MessagePage, RoomPresence, SendMessageInput, UserSummary } from '@chatit/shared';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, errorMessage } from '../lib/api';
 import { getSocket } from '../lib/socket';
@@ -6,6 +6,8 @@ import { getSocket } from '../lib/socket';
 const PAGE_SIZE = 50;
 const TYPING_VISIBLE_MS = 4000;
 const TYPING_THROTTLE_MS = 2500;
+/** Drop a streaming reply that stops updating (its end event was lost, e.g. in a reconnect). */
+const STREAM_STALE_MS = 30_000;
 
 export interface TypingUser {
   user: UserSummary;
@@ -33,6 +35,8 @@ export function useRoomChat(roomId: string, myId: string) {
   const [members, setMembers] = useState<UserSummary[]>([]);
   const [typing, setTyping] = useState<TypingUser[]>([]);
   const [loadingOlder, setLoadingOlder] = useState(false);
+  /** AI characters' replies while they're being written. */
+  const [streams, setStreams] = useState<(BotStream & { at: number })[]>([]);
 
   const joined = useRef(false);
   const newestId = useRef(0);
@@ -107,6 +111,16 @@ export function useRoomChat(roomId: string, myId: string) {
     };
     const onDisconnect = () => {
       joined.current = false;
+      setStreams([]);
+    };
+    const onBotStream = (stream: BotStream) => {
+      if (stream.roomId !== roomId) return;
+      const entry = { ...stream, at: Date.now() };
+      setStreams((current) => [...current.filter((s) => s.streamId !== stream.streamId), entry]);
+    };
+    const onBotStreamEnd = (end: BotStreamEnd) => {
+      if (end.roomId !== roomId) return;
+      setStreams((current) => current.filter((s) => s.streamId !== end.streamId));
     };
 
     socket.on('connect', sync);
@@ -114,6 +128,8 @@ export function useRoomChat(roomId: string, myId: string) {
     socket.on('message:new', onMessage);
     socket.on('room:presence', onPresence);
     socket.on('room:typing', onTyping);
+    socket.on('bot:stream', onBotStream);
+    socket.on('bot:stream:end', onBotStreamEnd);
     void sync();
 
     return () => {
@@ -123,6 +139,8 @@ export function useRoomChat(roomId: string, myId: string) {
       socket.off('message:new', onMessage);
       socket.off('room:presence', onPresence);
       socket.off('room:typing', onTyping);
+      socket.off('bot:stream', onBotStream);
+      socket.off('bot:stream:end', onBotStreamEnd);
       if (socket.connected) socket.emit('room:leave', { roomId });
       joined.current = false;
     };
@@ -140,6 +158,19 @@ export function useRoomChat(roomId: string, myId: string) {
     }, 1000);
     return () => clearInterval(timer);
   }, [typing.length]);
+
+  // Drop streams that stopped updating.
+  useEffect(() => {
+    if (streams.length === 0) return;
+    const timer = setInterval(() => {
+      const cutoff = Date.now() - STREAM_STALE_MS;
+      setStreams((current) => {
+        const next = current.filter((s) => s.at > cutoff);
+        return next.length === current.length ? current : next;
+      });
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [streams.length]);
 
   const oldestId = messages[0]?.id;
 
@@ -189,5 +220,5 @@ export function useRoomChat(roomId: string, myId: string) {
     getSocket().emit('typing', { roomId });
   }, [roomId]);
 
-  return { messages, hasMore, status, error, members, typing, loadingOlder, loadOlder, send, notifyTyping };
+  return { messages, hasMore, status, error, members, typing, streams, loadingOlder, loadOlder, send, notifyTyping };
 }

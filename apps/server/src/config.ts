@@ -1,6 +1,14 @@
 import path from 'node:path';
 import { z } from 'zod';
 
+export interface AiConfig {
+  /** Whether AI characters talk in era rooms. Needs Claude credentials (ant auth login or ANTHROPIC_API_KEY). */
+  enabled: boolean;
+  /** Spending limits per UTC day, in US dollars, across all rooms and per room. */
+  dailyBudgetUsd: number;
+  roomDailyBudgetUsd: number;
+}
+
 export interface Config {
   env: 'development' | 'test' | 'production';
   host: string;
@@ -20,6 +28,7 @@ export interface Config {
   maxAvatarBytes: number;
   trustProxy: boolean;
   rateLimit: boolean;
+  ai: AiConfig;
 }
 
 const bool = z
@@ -40,6 +49,11 @@ const envSchema = z.object({
   MAX_VIDEO_MB: z.coerce.number().positive().default(50),
   TRUST_PROXY: bool.default(false),
   RATE_LIMIT: bool.default(true),
+  AI_ENABLED: bool.optional(),
+  AI_DAILY_BUDGET_USD: z.coerce.number().nonnegative().default(5),
+  AI_ROOM_DAILY_BUDGET_USD: z.coerce.number().nonnegative().default(1),
+  ANTHROPIC_API_KEY: z.string().optional(),
+  ANTHROPIC_AUTH_TOKEN: z.string().optional(),
 });
 
 const MB = 1024 * 1024;
@@ -72,5 +86,12 @@ export function configFromEnv(source: NodeJS.ProcessEnv = process.env): Config {
     maxAvatarBytes: 2 * MB,
     trustProxy: env.TRUST_PROXY,
     rateLimit: env.RATE_LIMIT,
+    ai: {
+      // On by default when a key is in the environment. After `ant auth login` there's
+      // no variable to see, so set AI_ENABLED=true.
+      enabled: env.AI_ENABLED ?? Boolean(env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN),
+      dailyBudgetUsd: env.AI_DAILY_BUDGET_USD,
+      roomDailyBudgetUsd: env.AI_ROOM_DAILY_BUDGET_USD,
+    },
   };
 }

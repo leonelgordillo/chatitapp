@@ -1,23 +1,42 @@
-import type { ChatMessage, Me, RoomSummary, UserSummary } from '@chatit/shared';
+import type { BotCharacter, ChatMessage, ErasResponse, Me, RoomSummary, UserSummary } from '@chatit/shared';
 import { vi } from 'vitest';
 
 export const me: Me = {
   id: 'u-me',
   username: 'leo',
   avatarUrl: null,
+  isBot: false,
   email: 'leo@example.test',
   allowInvites: true,
   showCreatedRooms: true,
   createdAt: '2026-01-01T00:00:00.000Z',
 };
 
-export const alice: UserSummary = { id: 'u-alice', username: 'alice', avatarUrl: null };
+export const alice: UserSummary = { id: 'u-alice', username: 'alice', avatarUrl: null, isBot: false };
+
+export const roxy: BotCharacter = {
+  id: 'u-roxy',
+  username: 'Roxy_85',
+  avatarUrl: null,
+  isBot: true,
+  name: 'Roxy',
+  tagline: 'Record store clerk and MTV addict, 19',
+};
+export const chad: BotCharacter = {
+  id: 'u-chad',
+  username: 'Chad_85',
+  avatarUrl: null,
+  isBot: true,
+  name: 'Chad',
+  tagline: 'Yuppie stockbroker, 29',
+};
 
 export const lofiRoom: RoomSummary = {
   id: 'RoomAAAAAA',
   topic: 'Late night lo-fi',
   kind: 'youtube',
   youtubeId: 'dQw4w9WgXcQ',
+  era: null,
   isPrivate: false,
   owner: alice,
   createdAt: '2026-12-01T20:00:00.000Z',
@@ -30,11 +49,53 @@ export const lockedRoom: RoomSummary = {
   topic: 'Secret plans',
   kind: 'general',
   youtubeId: null,
+  era: null,
   isPrivate: true,
   owner: alice,
   createdAt: '2026-12-02T20:00:00.000Z',
   online: 0,
   hasAccess: false,
+};
+
+export const mallRoom: RoomSummary = {
+  id: 'RoomCCCCCC',
+  topic: 'Mall hangout',
+  kind: 'era',
+  youtubeId: null,
+  era: { id: '1980s', label: 'The Eighties', year: 1985, cast: [roxy, chad] },
+  isPrivate: false,
+  owner: alice,
+  createdAt: '2026-12-03T20:00:00.000Z',
+  online: 1,
+  hasAccess: true,
+};
+
+export const eras: ErasResponse = {
+  enabled: true,
+  eras: [
+    {
+      id: '1980s',
+      label: 'The Eighties',
+      year: 1985,
+      blurb: 'Late July 1985. Back to the Future just opened.',
+      characters: [
+        { id: 'roxy', name: 'Roxy', username: 'Roxy_85', tagline: roxy.tagline },
+        { id: 'trevor', name: 'Trevor', username: 'Trevor_85', tagline: 'Skater and arcade rat, 20' },
+        { id: 'chad', name: 'Chad', username: 'Chad_85', tagline: chad.tagline },
+        { id: 'linda', name: 'Linda', username: 'Linda_85', tagline: 'Aerobics instructor and minivan mom, 34' },
+      ],
+    },
+    {
+      id: '1950s',
+      label: 'The Fifties',
+      year: 1956,
+      blurb: 'July 1956. Elvis is shaking up the radio.',
+      characters: [
+        { id: 'dottie', name: 'Dottie', username: 'Dottie_56', tagline: 'Soda fountain waitress, 20' },
+        { id: 'rusty', name: 'Rusty', username: 'Rusty_56', tagline: 'Mechanic and hot-rodder, 19' },
+      ],
+    },
+  ],
 };
 
 let nextId = 100;

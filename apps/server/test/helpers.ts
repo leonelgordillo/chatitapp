@@ -6,7 +6,7 @@ import type { ClientToServerEvents, Me, ServerToClientEvents } from '@chatit/sha
 import type { FastifyInstance } from 'fastify';
 import { io as connectSocket, type Socket } from 'socket.io-client';
 import { expect } from 'vitest';
-import { buildApp } from '../src/app';
+import { buildApp, type AppDeps } from '../src/app';
 import type { Config } from '../src/config';
 
 export const WEB_ORIGIN = 'http://localhost:5173';
@@ -27,12 +27,13 @@ export function testConfig(overrides: Partial<Config> = {}): Config {
     maxAvatarBytes: 512 * 1024,
     trustProxy: false,
     rateLimit: false,
+    ai: { enabled: false, dailyBudgetUsd: 5, roomDailyBudgetUsd: 1 },
     ...overrides,
   };
 }
 
-export function createTestApp(overrides: Partial<Config> = {}) {
-  return buildApp(testConfig(overrides));
+export function createTestApp(overrides: Partial<Config> = {}, deps: AppDeps = {}) {
+  return buildApp(testConfig(overrides), deps);
 }
 
 export interface TestUser {

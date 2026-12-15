@@ -10,6 +10,7 @@ First built in 2019 on the MEAN stack, rebuilt in 2026 as a TypeScript monorepo:
 - **Media**: paste, drop or attach PNG, JPEG, GIF and WebP images and WebM/MP4 videos.
 - **Watch parties**: pin a YouTube video to a room, or paste YouTube links that play inline (click-to-load, privacy-enhanced embeds).
 - **Private rooms**: lock a room with a password; invited friends get in without it.
+- **Era rooms**: hang out in 1927, 1956, 1969, 1977, 1985 or 1996 with AI characters of the time, played by Claude (see [AI era rooms](#ai-era-rooms)).
 - **Friends**: requests, online status, room invites and live notifications.
 - **Profiles**: avatar, password change (signs out other devices), privacy settings.
 
@@ -44,7 +45,8 @@ Run from the repository root:
 ```
 apps/
   server/            Fastify API, Socket.io, Drizzle ORM
-    src/routes/      HTTP endpoints (auth, rooms, social, uploads)
+    src/routes/      HTTP endpoints (auth, rooms, social, uploads, eras)
+    src/ai/          Era rooms: decade references, characters, prompts, Claude calls, the director
     src/realtime/    Socket.io handlers and presence tracking
     src/services/    Business logic shared by HTTP and sockets
     src/db/          Schema and database connection
@@ -73,6 +75,9 @@ Every setting is optional in development. Copy [`apps/server/.env.example`](apps
 | `SESSION_TTL_DAYS` | `30` | Sessions slide: active users stay signed in |
 | `MAX_IMAGE_MB` / `MAX_VIDEO_MB` | `10` / `50` | Upload limits |
 | `TRUST_PROXY` | `false` | Set to `true` behind a reverse proxy so rate limits see real client IPs |
+| `AI_ENABLED` | `true` if `ANTHROPIC_API_KEY` is set | Era rooms and their AI characters. Set to `true` after `ant auth login`. |
+| `AI_DAILY_BUDGET_USD` | `5` | Most the AI characters may spend per UTC day, across all rooms |
+| `AI_ROOM_DAILY_BUDGET_USD` | `1` | Most they may spend per room per UTC day |
 
 ## Deploying
 
@@ -88,6 +93,28 @@ NODE_ENV=production DATABASE_URL=postgres://… APP_ORIGIN=https://chat.example.
 - Migrations run automatically on startup.
 - Uploads go to local disk (`UPLOAD_DIR`). Put that on a persistent volume, or move to object storage (see the roadmap).
 - Presence (who's online, who's in a room) is kept in memory, so run **one** server instance. Scaling out needs the Socket.io Redis adapter and shared presence.
+
+## AI era rooms
+
+An era room is set in a particular summer of a decade (July 1927, July 1956, late July 1969, 1977, 1985 or 1996) and has two to four AI characters who live there. They're invented types of people from the time, not real people, and they're labelled AI everywhere they appear.
+
+- **When they speak**: a server-side director ([`apps/server/src/ai/director.ts`](apps/server/src/ai/director.ts)) has a character reply when it's @mentioned or addressed by name, when someone asks a question, sometimes when people just chat, and once when the room goes quiet after someone's message. Characters never reply to each other, so they can't talk in a loop. There's one reply per room at a time, with cooldowns and a per-minute cap.
+- **The model**: each reply is a streaming call to `claude-opus-5-5` at low effort, shown in the room as it's written and then saved as an ordinary message.
+- **Staying in period**: each decade has a reference sheet in [`apps/server/src/ai/eras/`](apps/server/src/ai/eras) covering prices, technology, what hasn't been invented yet, the news, culture and slang. The characters keep the period flavor without its bigotry.
+- **Cost**: the rules, the decade sheet and the character sheets are sent first and cached, so later replies in the same era read them at a tenth of the price or less. Expect roughly half a cent to a cent per reply. Every call is recorded in the `ai_usage` table, and the daily budgets above stop the characters when they're reached.
+- **Refusals**: requests opt in to the API's server-side fallback (`fallbacks: "default"`), so if the model declines, the API retries on the model it recommends. If every model declines, the half-written reply disappears and the character stays quiet.
+
+### Setting up Claude credentials
+
+On your own machine, the easiest way is to sign in with the Anthropic CLI, which opens the Claude Console in your browser:
+
+1. Install `ant` (see the [CLI quickstart](https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart)).
+2. Run `ant auth login` in a terminal.
+3. Set `AI_ENABLED=true` in `apps/server/.env`, since there's no key variable for the server to see.
+
+Or create an API key at [platform.claude.com/keys/api-keys](https://platform.claude.com/keys/api-keys) and put `ANTHROPIC_API_KEY=…` in `apps/server/.env` (it's git-ignored).
+
+On Render, add `ANTHROPIC_API_KEY` as a secret environment variable. Use an API key there, never the `ant` sign-in token.
 
 ## How it works
 
@@ -106,5 +133,4 @@ NODE_ENV=production DATABASE_URL=postgres://… APP_ORIGIN=https://chat.example.
 - Object storage (S3 or R2) for uploads, with image thumbnails
 - Horizontal scaling: Socket.io Redis adapter and shared presence
 - Game rooms (rock, paper, scissors) from the original wish list
-- Era rooms: chat with AI characters from a chosen decade
 - Remove `legacy/` once nothing in it is needed
