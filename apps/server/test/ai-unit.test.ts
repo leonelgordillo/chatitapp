@@ -1,10 +1,14 @@
 import type { BetaMessage } from '@anthropic-ai/sdk/resources/beta/messages/messages';
+import fs from 'node:fs';
+import sharp from 'sharp';
 import { describe, expect, it } from 'vitest';
 import type { Bot } from '../src/ai/bots';
 import { attemptsOf, claudeGenerator, type StreamingClient } from '../src/ai/claude';
 import { costMicros, priceOf } from '../src/ai/cost';
 import { ERAS } from '../src/ai/eras';
-import { addresses, tidyReply, transcript, type ReplyParams } from '../src/ai/prompt';
+import { ERA_PHOTOS } from '../src/ai/eras/photos';
+import { BotRegistry } from '../src/ai/bots';
+import { addresses, eraPrompt, photoTag, tidyReply, transcript, type ReplyParams } from '../src/ai/prompt';
 
 const eighties = ERAS.find((era) => era.id === '1980s')!;
 const roxy: Bot = {
@@ -19,6 +23,7 @@ const roxy: Bot = {
     allowInvites: false,
     showCreatedRooms: false,
     botKey: '1980s:roxy',
+    mutedUntil: null,
     createdAt: new Date(),
   },
 };
@@ -69,6 +74,7 @@ describe('transcript', () => {
           author: { id: 'u', username: 'leo', avatarUrl: null, isBot: false },
           attachment: null,
           youtubeId: null,
+          removed: null,
           createdAt: '',
         },
       ],
@@ -189,5 +195,38 @@ describe('claudeGenerator', () => {
       { model: 'claude-opus-5-5', inputTokens: 100, outputTokens: 7, cacheReadTokens: 900, cacheWrite5mTokens: 0, cacheWrite1hTokens: 0 },
       { model: 'claude-opus-4-8', inputTokens: 50, outputTokens: 20, cacheReadTokens: 0, cacheWrite5mTokens: 1200, cacheWrite1hTokens: 0 },
     ]);
+  });
+});
+
+describe('era photos', () => {
+  it('has a few photos for every decade, each a small JPEG on disk', async () => {
+    for (const era of ERAS) {
+      const photos = ERA_PHOTOS[era.id] ?? [];
+      expect(photos.length, era.id).toBeGreaterThanOrEqual(2);
+      expect(new Set(photos.map((p) => p.id)).size).toBe(photos.length);
+      for (const photo of photos) {
+        expect(photo.id).toMatch(/^[a-z0-9-]+$/);
+        expect(photo.credit).toMatch(/^Photo: /);
+        const file = new URL(`../assets/era-photos/${era.id}/${photo.id}.jpg`, import.meta.url);
+        const meta = await sharp(fs.readFileSync(file)).metadata();
+        expect(meta.format, `${era.id}/${photo.id}`).toBe('jpeg');
+        expect(Math.max(meta.width ?? 0, meta.height ?? 0)).toBeLessThanOrEqual(960);
+        expect(meta.exif, 'metadata is stripped').toBeUndefined();
+      }
+    }
+  });
+
+  it('lists the photos in the cached era prompt', () => {
+    const prompt = eraPrompt(eighties, new BotRegistry([roxy]));
+    expect(prompt).toContain('[photo:statue-of-liberty] The Statue of Liberty wrapped in scaffolding');
+  });
+
+  it('reads the photo tag and strips tags from the text, even half-written ones', () => {
+    expect(photoTag('Look at this! [photo:statue-of-liberty]')).toBe('statue-of-liberty');
+    expect(photoTag('no photo here')).toBeNull();
+    expect(tidyReply('Look at this! [photo:statue-of-liberty]', roxy)).toBe('Look at this!');
+    for (const partial of ['Look at this! [', 'Look at this! [pho', 'Look at this! [photo:sta']) {
+      expect(tidyReply(partial, roxy)).toBe('Look at this!');
+    }
   });
 });

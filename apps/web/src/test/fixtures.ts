@@ -108,6 +108,7 @@ export function message(overrides: Partial<ChatMessage> = {}): ChatMessage {
     author: alice,
     attachment: null,
     youtubeId: null,
+    removed: null,
     createdAt: new Date().toISOString(),
     ...overrides,
   };

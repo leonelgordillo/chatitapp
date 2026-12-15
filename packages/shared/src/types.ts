@@ -79,6 +79,17 @@ export type MessageKind = 'text' | 'image' | 'video' | 'youtube';
 export interface Attachment {
   url: string;
   mime: string;
+  /** Description of the image, when known (set for photos AI characters share). */
+  alt?: string;
+  /** Who took the photo and its license, when it needs saying. */
+  credit?: string;
+}
+
+/** Who removed a message, and why. */
+export interface MessageRemoval {
+  by: 'author' | 'owner' | 'moderation';
+  /** Set for moderation removals, e.g. "Insulting another member". */
+  reason: string | null;
 }
 
 export interface ChatMessage {
@@ -89,6 +100,8 @@ export interface ChatMessage {
   author: UserSummary | null;
   attachment: Attachment | null;
   youtubeId: string | null;
+  /** Set when the message was removed; its body and attachment are then empty. */
+  removed: MessageRemoval | null;
   createdAt: string;
 }
 
@@ -146,6 +159,46 @@ export interface Upload {
   mime: string;
   kind: 'image' | 'video';
 }
+
+/** A video waiting its turn in a watch party. */
+export interface WatchVideo {
+  key: string;
+  videoId: string;
+  title: string | null;
+  addedBy: UserSummary;
+}
+
+/**
+ * A room's watch party: everyone's player follows this. `position` is where
+ * the video was at `serverTime` (server clock, ms since epoch); while playing,
+ * the current position is position + (now - serverTime) / 1000.
+ */
+export interface WatchState {
+  roomId: string;
+  videoId: string | null;
+  title: string | null;
+  playing: boolean;
+  position: number;
+  serverTime: number;
+  /** Who can play, pause, seek and change the video: the room owner, or everyone. Anyone can while the owner is away. */
+  control: 'owner' | 'everyone';
+  queue: WatchVideo[];
+  /** The last change, for "alice paused" notes. */
+  lastAction: { by: UserSummary; action: WatchControl['action'] } | null;
+}
+
+export type WatchControl =
+  | { action: 'play'; position: number }
+  | { action: 'pause'; position: number }
+  | { action: 'seek'; position: number }
+  | { action: 'load'; url: string }
+  | { action: 'queue'; url: string }
+  | { action: 'dequeue'; key: string }
+  | { action: 'next' }
+  /** Sent by every player when the video finishes; only the first one counts. */
+  | { action: 'ended'; videoId: string }
+  | { action: 'setControl'; control: 'owner' | 'everyone' }
+  | { action: 'stop' };
 
 export interface ApiErrorBody {
   error: string;

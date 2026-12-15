@@ -9,16 +9,21 @@ import Fastify, { type FastifyError, type FastifyInstance, type FastifyReply, ty
 import { Server } from 'socket.io';
 import { seedBots } from './ai/bots';
 import { claudeGenerator, type ReplyGenerator } from './ai/claude';
+import { seedEraPhotos } from './ai/photos';
 import { Director, type DirectorOptions } from './ai/director';
 import { registerSessionHook } from './auth/hooks';
 import type { Config } from './config';
 import type { AppContext, ChatServer } from './context';
 import { openDatabase } from './db/client';
 import { forbidden, HttpError } from './lib/errors';
+import { claudeClassifier, type ModerationClassifier } from './moderation/classifier';
+import { Moderator, type ModeratorOptions } from './moderation/moderator';
 import { Presence } from './realtime/presence';
 import { setupRealtime } from './realtime/socket';
+import { WatchParties, youtubeTitle, type VideoTitleLookup } from './realtime/watch';
 import { authRoutes } from './routes/auth';
 import { eraRoutes } from './routes/eras';
+import { messageRoutes } from './routes/messages';
 import { roomRoutes } from './routes/rooms';
 import { socialRoutes } from './routes/social';
 import { uploadRoutes } from './routes/uploads';
@@ -50,16 +55,21 @@ function loggerOptions(config: Config): FastifyServerOptions['logger'] {
   };
 }
 
-/** Test seams for the AI characters. */
+/** Test seams for the AI characters and moderation. */
 export interface AppDeps {
   replyGenerator?: ReplyGenerator;
   director?: Partial<DirectorOptions>;
+  moderationClassifier?: ModerationClassifier;
+  moderation?: Partial<ModeratorOptions>;
+  /** Video titles for watch parties. Tests get no network lookups unless they pass one. */
+  videoTitle?: VideoTitleLookup;
 }
 
 export async function buildApp(config: Config, deps: AppDeps = {}): Promise<FastifyInstance> {
   const app = Fastify({ logger: loggerOptions(config), trustProxy: config.trustProxy, bodyLimit: 256 * 1024 });
   const database = await openDatabase(config);
   const bots = await seedBots(database.db, app.log);
+  const photos = await seedEraPhotos(database.db, { sourceDir: config.eraPhotoDir, uploadDir: config.uploadDir }, bots, app.log);
 
   const io: ChatServer = new Server(app.server, {
     serveClient: false,
@@ -74,8 +84,13 @@ export async function buildApp(config: Config, deps: AppDeps = {}): Promise<Fast
     io,
     presence: new Presence(),
     log: app.log,
-    ai: { enabled: config.ai.enabled, bots, director: null },
+    ai: { enabled: config.ai.enabled, bots, photos, director: null },
+    moderation: null as unknown as Moderator,
+    watch: null as unknown as WatchParties,
   };
+  ctx.watch = new WatchParties(ctx, deps.videoTitle ?? (config.env === 'test' ? async () => null : youtubeTitle));
+  const classifier = config.moderation.ai ? (deps.moderationClassifier ?? claudeClassifier()) : null;
+  ctx.moderation = new Moderator(ctx, classifier, deps.moderation);
   if (config.ai.enabled) {
     ctx.ai.director = new Director(ctx, deps.replyGenerator ?? claudeGenerator(), deps.director);
   }
@@ -86,7 +101,8 @@ export async function buildApp(config: Config, deps: AppDeps = {}): Promise<Fast
     contentSecurityPolicy: {
       directives: {
         defaultSrc: ["'self'"],
-        scriptSrc: ["'self'"],
+        // The YouTube IFrame Player API, for watch parties.
+        scriptSrc: ["'self'", 'https://www.youtube.com', 'https://s.ytimg.com'],
         styleSrc: ["'self'", "'unsafe-inline'"],
         imgSrc: ["'self'", 'data:', 'blob:', 'https://i.ytimg.com'],
         mediaSrc: ["'self'", 'blob:'],
@@ -127,6 +143,7 @@ export async function buildApp(config: Config, deps: AppDeps = {}): Promise<Fast
 
   authRoutes(app, ctx);
   eraRoutes(app, ctx);
+  messageRoutes(app, ctx);
   roomRoutes(app, ctx);
   socialRoutes(app, ctx);
   uploadRoutes(app, ctx);
@@ -180,6 +197,7 @@ export async function buildApp(config: Config, deps: AppDeps = {}): Promise<Fast
 
   app.addHook('preClose', async () => {
     await ctx.ai.director?.close();
+    await ctx.moderation.close();
     io.local.disconnectSockets(true);
   });
   app.addHook('onClose', async () => {

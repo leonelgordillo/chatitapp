@@ -166,6 +166,7 @@ export function ErrorNotice({ children }: { children: ReactNode }) {
 /** Accessible modal built on the native <dialog> element (focus trap and Esc for free). */
 export function Modal({ open, onClose, title, children }: { open: boolean; onClose: () => void; title: string; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
   useEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;
@@ -176,6 +177,7 @@ export function Modal({ open, onClose, title, children }: { open: boolean; onClo
   return (
     <dialog
       ref={ref}
+      aria-labelledby={titleId}
       onClose={onClose}
       onClick={(event) => event.target === ref.current && onClose()}
       className="m-auto w-[min(28rem,calc(100vw-2rem))] rounded-2xl border border-ink-600 bg-ink-850 p-0 text-zinc-100 shadow-2xl backdrop:bg-black/60"
@@ -183,7 +185,9 @@ export function Modal({ open, onClose, title, children }: { open: boolean; onClo
       {open && (
         <div className="flex flex-col gap-4 p-5">
           <div className="flex items-center justify-between">
-            <h2 className="text-lg font-semibold">{title}</h2>
+            <h2 id={titleId} className="text-lg font-semibold">
+              {title}
+            </h2>
             <IconButton label="Close" onClick={onClose}>
               <X className="size-4" />
             </IconButton>

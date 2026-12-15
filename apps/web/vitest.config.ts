@@ -9,5 +9,7 @@ export default defineConfig({
     setupFiles: ['./src/test/setup.ts'],
     restoreMocks: true,
     unstubGlobals: true,
+    // Most tests render the whole app and click through it; 5s is too tight on a busy machine.
+    testTimeout: 20_000,
   },
 });

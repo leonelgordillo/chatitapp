@@ -2,6 +2,7 @@ import type { BetaMessageStreamParams } from '@anthropic-ai/sdk/resources/beta/m
 import { MESSAGE_MAX_LENGTH, type ChatMessage } from '@chatit/shared';
 import type { Bot, BotRegistry } from './bots';
 import { personaKey, type Era } from './eras';
+import { ERA_PHOTOS } from './eras/photos';
 
 export const MODEL = 'claude-opus-5-5';
 /** Server-side fallback: when the model declines, the API retries on the model it recommends. */
@@ -54,10 +55,20 @@ The era: ${era.label}
 ${era.reference}
 
 The characters who live here (each room has some of them)
-${characters.join('\n')}`;
+${characters.join('\n')}${photoSection(era)}`;
 }
 
-function roleLine(bot: Bot, cast: readonly Bot[], trigger: Trigger): string {
+function photoSection(era: Era): string {
+  const photos = ERA_PHOTOS[era.id] ?? [];
+  if (photos.length === 0) return '';
+  return `
+
+Snapshots you can share
+Now and then, when it fits what people are talking about, a character can share one of these photos with their message, the way you'd pass around a snapshot or a clipping. Do it rarely: about one message in ten at most, and never a photo that's already been shared in the room. To share one, put its tag at the very end of your message, e.g. [photo:${photos[0]!.id}], and say something about it in your own words. Never say anyone in a photo is you or someone you know.
+${photos.map((photo) => `- [photo:${photo.id}] ${photo.caption}`).join('\n')}`;
+}
+
+function roleLine(bot: Bot, cast: readonly Bot[], trigger: Trigger, sharedPhotos: readonly string[]): string {
   const others = cast.filter((member) => member.key !== bot.key).map((member) => `${member.persona.name} (@${member.user.username})`);
   const me = bot.persona.name;
   const situation = {
@@ -73,6 +84,7 @@ function roleLine(bot: Bot, cast: readonly Bot[], trigger: Trigger): string {
     `In this reply you are ${me} (@${bot.user.username}).`,
     others.length > 0 ? `Also in this room: ${others.join(', ')}.` : '',
     now,
+    sharedPhotos.length > 0 ? `Photos already shared here (don't share these again): ${sharedPhotos.join(', ')}.` : '',
   ]
     .filter(Boolean)
     .join(' ');
@@ -80,9 +92,9 @@ function roleLine(bot: Bot, cast: readonly Bot[], trigger: Trigger): string {
 
 /** One line per message. Newlines are flattened so nobody can fake extra lines of the log. */
 function transcriptLine(message: ChatMessage, bot: Bot): string {
-  const media = { text: '', image: '[shared an image] ', video: '[shared a video clip] ', youtube: '[shared a YouTube video] ' }[
-    message.kind
-  ];
+  const media = message.attachment?.alt
+    ? `[shared a photo: ${message.attachment.alt}] `
+    : { text: '', image: '[shared an image] ', video: '[shared a video clip] ', youtube: '[shared a YouTube video] ' }[message.kind];
   let text = `${media}${message.body}`.replace(/\s+/g, ' ').trim();
   if (text.length > MAX_LINE_CHARS) text = `${text.slice(0, MAX_LINE_CHARS)}…`;
   const author = message.author;
@@ -105,6 +117,8 @@ export function buildReplyParams(input: {
   cast: readonly Bot[];
   messages: readonly ChatMessage[];
   trigger: Trigger;
+  /** Era photos already shared in the room, by id. */
+  sharedPhotos?: readonly string[];
 }): ReplyParams {
   return {
     model: MODEL,
@@ -114,7 +128,7 @@ export function buildReplyParams(input: {
     output_config: { effort: 'low' },
     system: [
       { type: 'text', text: eraPrompt(input.era, input.bots), cache_control: { type: 'ephemeral' } },
-      { type: 'text', text: roleLine(input.bot, input.cast, input.trigger) },
+      { type: 'text', text: roleLine(input.bot, input.cast, input.trigger, input.sharedPhotos ?? []) },
     ],
     messages: [{ role: 'user', content: transcript(input.messages, input.bot) }],
     betas: [FALLBACK_BETA],
@@ -124,10 +138,27 @@ export function buildReplyParams(input: {
 
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/** Cleans up a reply: drops a "Roxy_85:" prefix copied from the log, and quotes around the whole thing. */
+const PHOTO_TAG = /\[photo:\s*([a-z0-9-]+)\s*\]/gi;
+/** A tag still being written at the end of a streamed reply: "[", "[pho", "[photo:dri". */
+const PARTIAL_PHOTO_TAG = /\[(?:p(?:h(?:o(?:t(?:o(?::[a-z0-9-]*)?)?)?)?)?)?$/i;
+
+/** The era photo a reply asks to share, if any (the last tag wins). */
+export function photoTag(text: string): string | null {
+  const tags = [...text.matchAll(PHOTO_TAG)];
+  return tags.at(-1)?.[1]?.toLowerCase() ?? null;
+}
+
+/**
+ * Cleans up a reply: drops a "Roxy_85:" prefix copied from the log, quotes
+ * around the whole thing, and photo tags (including one still being streamed).
+ */
 export function tidyReply(text: string, bot: Bot): string {
   const names = [bot.persona.name, bot.user.username].map(escapeRegExp).join('|');
-  let tidy = text.trim().replace(new RegExp(`^@?(?:${names})(?:\\s*\\(you\\))?\\s*:\\s*`, 'i'), '');
+  let tidy = text
+    .replace(PHOTO_TAG, '')
+    .replace(PARTIAL_PHOTO_TAG, '')
+    .trim()
+    .replace(new RegExp(`^@?(?:${names})(?:\\s*\\(you\\))?\\s*:\\s*`, 'i'), '');
   if (/^"[^"]*"$/.test(tidy)) tidy = tidy.slice(1, -1).trim();
   return tidy.replace(/\n{3,}/g, '\n\n').slice(0, MESSAGE_MAX_LENGTH);
 }

@@ -70,6 +70,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
         current && { ...current, friends: current.friends.map((f) => (f.id === friendId ? { ...f, online } : f)) },
       );
     };
+    const onModeration = ({ message }: { message: string }) => toast(message, { tone: 'error' });
     const onLobby = ({ roomId, online }: { roomId: string; online: number }) => {
       queryClient.setQueryData<RoomSummary[]>(keys.rooms, (rooms) =>
         rooms?.map((room) => (room.id === roomId ? { ...room, online } : room)),
@@ -84,6 +85,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     socket.on('friends:changed', onFriendsChanged);
     socket.on('friend:presence', onFriendPresence);
     socket.on('lobby:online', onLobby);
+    socket.on('moderation:notice', onModeration);
     setStatus(socket.connected ? 'connected' : 'connecting');
     socket.connect();
 
@@ -95,6 +97,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       socket.off('friends:changed', onFriendsChanged);
       socket.off('friend:presence', onFriendPresence);
       socket.off('lobby:online', onLobby);
+      socket.off('moderation:notice', onModeration);
       socket.disconnect();
       setStatus('offline');
     };

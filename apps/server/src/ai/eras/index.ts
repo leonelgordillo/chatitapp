@@ -6,7 +6,7 @@ import { eighties } from './1980s';
 import { nineties } from './1990s';
 import type { Era, Persona } from './types';
 
-export type { Era, Persona } from './types';
+export type { Era, EraPhoto, Persona } from './types';
 
 export const ERAS: readonly Era[] = [twenties, fifties, sixties, seventies, eighties, nineties];
 

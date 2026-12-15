@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { Upload } from '@chatit/shared';
 import { fileTypeFromBuffer } from 'file-type';
 import type { AppContext } from '../context';
+import type { SessionUser } from '../auth/sessions';
 import { uploads } from '../db/schema';
 import { first, mediaUrl } from '../lib/dto';
 import { HttpError } from '../lib/errors';
@@ -33,7 +34,12 @@ interface StoreOptions {
  * Storage keys are random UUIDs, so clients never influence the path. In 2019,
  * route params chose the folder, which allowed path traversal.
  */
-export async function storeMedia(ctx: AppContext, ownerId: string, buffer: Buffer, options: StoreOptions): Promise<Upload> {
+export async function storeMedia(
+  ctx: AppContext,
+  owner: Pick<SessionUser, 'id' | 'botKey'>,
+  buffer: Buffer,
+  options: StoreOptions,
+): Promise<Upload> {
   const detected = await fileTypeFromBuffer(buffer);
   const format = detected ? FORMATS[detected.mime] : undefined;
   if (!detected || !format || !options.allow.includes(format.kind)) {
@@ -46,6 +52,9 @@ export async function storeMedia(ctx: AppContext, ownerId: string, buffer: Buffe
     throw new HttpError(413, `That file is too large (the limit is ${Math.round(limit / MB)} MB)`);
   }
 
+  // Images are checked before anything is written. Videos can only be reported.
+  if (format.kind === 'image') await ctx.moderation.checkImage(owner, buffer);
+
   const storageKey = `${randomUUID()}.${format.ext}`;
   await fs.mkdir(ctx.config.uploadDir, { recursive: true });
   await fs.writeFile(path.join(ctx.config.uploadDir, storageKey), buffer, { flag: 'wx' });
@@ -53,7 +62,7 @@ export async function storeMedia(ctx: AppContext, ownerId: string, buffer: Buffe
   const row = first(
     await ctx.db
       .insert(uploads)
-      .values({ ownerId, storageKey, mime: detected.mime, kind: format.kind, size: buffer.length })
+      .values({ ownerId: owner.id, storageKey, mime: detected.mime, kind: format.kind, size: buffer.length })
       .returning(),
   );
   return { id: row.id, url: mediaUrl(storageKey), mime: row.mime, kind: row.kind };
