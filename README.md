@@ -62,6 +62,7 @@ apps/
 packages/
   shared/            Types, validation schemas and socket event contracts used by both apps
 legacy/              The original 2019 Angular/Express/MongoDB app (not built or run)
+render.yaml          Render Blueprint (see DEPLOY.md)
 ```
 
 ## Configuration
@@ -72,22 +73,29 @@ Every setting is optional in development. Copy [`apps/server/.env.example`](apps
 | --- | --- | --- |
 | `DATABASE_URL` | unset (PGlite) | Postgres connection string. **Required in production.** |
 | `PGLITE_DIR` | `./data/pglite` | Embedded database location when `DATABASE_URL` is unset |
-| `UPLOAD_DIR` | `./data/uploads` | Where uploaded media is stored |
-| `APP_ORIGIN` | `http://localhost:5173` | Public URL(s) of the web app, comma-separated. Requests from other origins are refused. |
+| `UPLOAD_STORAGE` | `disk` | `disk` keeps uploads in `UPLOAD_DIR`; `s3` puts them in an S3-compatible bucket such as Cloudflare R2 |
+| `UPLOAD_DIR` | `./data/uploads` | Where uploaded media is stored when `UPLOAD_STORAGE=disk` |
+| `S3_ENDPOINT` / `S3_BUCKET` | | The bucket's S3 API endpoint (for R2, `https://<account id>.r2.cloudflarestorage.com`) and name. Required when `UPLOAD_STORAGE=s3` |
+| `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` | | Credentials with read and write access to the bucket |
+| `S3_PUBLIC_URL` | | The bucket's public address. `/uploads/…` redirects there, and pages may load media from it |
+| `S3_REGION` | `auto` | `auto` suits R2; use the bucket's region elsewhere |
+| `APP_ORIGIN` | `http://localhost:5173` (on Render, the service's own URL) | Public URL(s) of the web app, comma-separated. Requests from other origins are refused. |
 | `PORT` / `HOST` | `3000` / `127.0.0.1` (`0.0.0.0` in production) | |
 | `SESSION_TTL_DAYS` | `30` | Sessions slide: active users stay signed in |
 | `MAX_IMAGE_MB` / `MAX_VIDEO_MB` | `10` / `50` | Upload limits |
-| `TRUST_PROXY` | `false` | Set to `true` behind a reverse proxy so rate limits see real client IPs |
+| `TRUST_PROXY` | `false` (`true` on Render) | Set to `true` behind a reverse proxy so rate limits see real client IPs |
 | `AI_ENABLED` | `true` if `ANTHROPIC_API_KEY` is set | Era rooms and their AI characters. Set to `true` after `ant auth login`. |
 | `AI_DAILY_BUDGET_USD` | `5` | Most the AI characters may spend per UTC day, across all rooms |
 | `AI_ROOM_DAILY_BUDGET_USD` | `1` | Most they may spend per room per UTC day |
 | `MODERATION_AI` | same as `AI_ENABLED` | Claude checks images and reviews messages. The word filter always runs. |
 | `MODERATION_DAILY_BUDGET_USD` | `2` | Most moderation checks may spend per UTC day; after that only the word filter runs |
-| `ERA_PHOTO_DIR` | `./assets/era-photos` | The period photos characters share (copied into `UPLOAD_DIR` at startup) |
+| `ERA_PHOTO_DIR` | `./assets/era-photos` | The period photos characters share (copied into upload storage at startup) |
 
 ## Deploying
 
-The server is a long-running Node process (WebSockets need one), so it suits a VPS, Fly.io, Railway or Render rather than serverless platforms.
+**See [DEPLOY.md](DEPLOY.md)** for deploying to Render with [`render.yaml`](render.yaml): one web service, Render Postgres and a Cloudflare R2 bucket for uploads, plus what each costs and the cloud resources later features will need.
+
+The server is a long-running Node process (WebSockets need one), so it suits Render, a VPS, Fly.io or Railway rather than serverless platforms such as Vercel. Anywhere else:
 
 ```bash
 npm ci
@@ -97,7 +105,8 @@ NODE_ENV=production DATABASE_URL=postgres://… APP_ORIGIN=https://chat.example.
 
 - Serve it over **HTTPS**: in production the session cookie is `Secure`, so it is only sent over HTTPS.
 - Migrations run automatically on startup.
-- Uploads go to local disk (`UPLOAD_DIR`). Put that on a persistent volume, or move to object storage (see the roadmap).
+- `GET /api/health` returns `{"ok":true}` when the server is up and the database answers.
+- Uploads go to local disk (`UPLOAD_DIR`) unless `UPLOAD_STORAGE=s3`. On disk, put that folder on a persistent volume.
 - Presence (who's online, who's in a room) is kept in memory, so run **one** server instance. Scaling out needs the Socket.io Redis adapter and shared presence.
 
 ## AI era rooms
@@ -149,14 +158,14 @@ On Render, add `ANTHROPIC_API_KEY` as a secret environment variable. Use an API 
 - **Private rooms are enforced by the server**: history, posting and socket joins all check membership or the password.
 - **Messages** are validated with the shared zod schemas. The author always comes from the session, never from the payload.
 - **YouTube**: only the 11-character video ID is stored, and the embed URL is built from it, so a message can't inject an arbitrary iframe.
-- **Uploads**: the file type is detected from its contents (not its name or the browser's claim), only images and videos are accepted (no SVG or HTML), and files get random names and are served with `nosniff`.
+- **Uploads**: the file type is detected from its contents (not its name or the browser's claim), only images and videos are accepted (no SVG or HTML), and files get random names and are stored with their detected type (and served with `nosniff` from disk).
 - **Rate limits** on sign-in, room passwords, uploads and messages.
 
 ## Roadmap
 
 - Room owner tools: edit the topic, kick and ban (owners can already delete messages)
 - Email verification and password reset
-- Object storage (S3 or R2) for uploads, with image thumbnails
+- Image thumbnails
 - Horizontal scaling: Socket.io Redis adapter and shared presence
 - Game rooms (rock, paper, scissors) from the original wish list
 - Remove `legacy/` once nothing in it is needed

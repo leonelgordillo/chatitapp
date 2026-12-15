@@ -1,0 +1,69 @@
+# Render Blueprint: one web service (API, Socket.io and the built web app) and a
+# Postgres database. Uploads go to a Cloudflare R2 bucket. See DEPLOY.md.
+
+databases:
+  - name: chatit-db
+    # $6/month. "free" also works for a trial, but Render deletes free databases
+    # 30 days after creation, and they have no backups.
+    plan: 0.1c-256mb
+    # Must match the web service's region, which can't be changed later.
+    region: ohio
+    databaseName: chatit
+    user: chatit
+    # Only services on Render's private network can connect.
+    ipAllowList: []
+
+services:
+  - type: web
+    name: chatit
+    runtime: node
+    # $7/month. "free" works for a trial, but it sleeps after 15 idle minutes
+    # (about a minute to wake) and may restart at any time.
+    plan: 0.5c-512mb
+    region: ohio
+    # --include=dev: the build needs TypeScript, Vite and tsup.
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    autoDeployTrigger: commit
+    # Must stay 1: who's online, watch parties and the AI and moderation queues
+    # live in this server's memory.
+    numInstances: 1
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "10000"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: chatit-db
+          property: connectionString
+
+      # Uploads, in a Cloudflare R2 bucket (any S3-compatible bucket works).
+      - key: UPLOAD_STORAGE
+        value: s3
+      - key: S3_ENDPOINT # https://<account id>.r2.cloudflarestorage.com
+        sync: false
+      - key: S3_BUCKET
+        sync: false
+      - key: S3_ACCESS_KEY_ID
+        sync: false
+      - key: S3_SECRET_ACCESS_KEY
+        sync: false
+      - key: S3_PUBLIC_URL # the bucket's custom domain, e.g. https://media.example.com
+        sync: false
+
+      # Claude, for era rooms and moderation. Without it the app runs with era
+      # rooms off and only the word filter moderating.
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      # Spending limits per UTC day, in US dollars.
+      - key: AI_DAILY_BUDGET_USD
+        value: "5"
+      - key: AI_ROOM_DAILY_BUDGET_USD
+        value: "1"
+      - key: MODERATION_DAILY_BUDGET_USD
+        value: "2"
+
+      # APP_ORIGIN defaults to this service's onrender.com URL. Add it when you
+      # use a custom domain: https://chat.example.com

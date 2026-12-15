@@ -10,6 +10,7 @@ import type { Db } from './db/client';
 import type { Moderator } from './moderation/moderator';
 import type { Presence } from './realtime/presence';
 import type { WatchParties } from './realtime/watch';
+import type { Storage } from './services/storage';
 
 export interface SocketData {
   user: SessionUser;
@@ -37,6 +38,8 @@ export interface AppContext {
   ai: AiContext;
   moderation: Moderator;
   watch: WatchParties;
+  /** Uploaded files. */
+  storage: Storage;
 }
 
 export const roomChannel = (roomId: string) => `room:${roomId}`;

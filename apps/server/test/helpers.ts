@@ -20,6 +20,7 @@ export function testConfig(overrides: Partial<Config> = {}): Config {
     databaseUrl: null,
     pgliteDir: null, // in-memory Postgres
     uploadDir: fs.mkdtempSync(path.join(os.tmpdir(), 'chatit-test-uploads-')),
+    storage: { kind: 'disk' },
     eraPhotoDir: fileURLToPath(new URL('../assets/era-photos', import.meta.url)),
     webDistDir: null,
     allowedOrigins: [WEB_ORIGIN],

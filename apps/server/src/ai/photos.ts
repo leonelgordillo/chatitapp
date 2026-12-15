@@ -7,6 +7,7 @@ import { uploads } from '../db/schema';
 import type { BotRegistry } from './bots';
 import { ERAS, personaKey, type EraPhoto } from './eras';
 import { ERA_PHOTOS } from './eras/photos';
+import type { Storage } from '../services/storage';
 
 export interface SharedPhoto {
   photo: EraPhoto;
@@ -32,37 +33,41 @@ export class EraPhotos {
 }
 
 /**
- * Copies the era photos into upload storage and registers them as uploads
- * owned by one of their era's characters, so they're served and attached like
- * any other image. Safe to run on every start.
+ * Copies the era photos into upload storage (if they aren't there yet) and
+ * registers them as uploads owned by one of their era's characters, so they're
+ * served and attached like any other image. Safe to run on every start.
  */
 export async function seedEraPhotos(
   db: Db,
-  { sourceDir, uploadDir }: { sourceDir: string; uploadDir: string },
+  { sourceDir, storage }: { sourceDir: string; storage: Storage },
   bots: BotRegistry,
   log?: FastifyBaseLogger,
 ): Promise<EraPhotos> {
-  const wanted: { eraId: string; photo: EraPhoto; ownerId: string; storageKey: string; size: number }[] = [];
-  await fs.mkdir(uploadDir, { recursive: true });
-
-  for (const era of ERAS) {
+  const candidates = ERAS.flatMap((era) => {
     const owner = era.personas[0] && bots.get(personaKey(era, era.personas[0]));
-    if (!owner) continue;
-    for (const photo of ERA_PHOTOS[era.id] ?? []) {
-      const storageKey = storageKeyOf(era.id, photo.id);
-      const target = path.join(uploadDir, storageKey);
+    if (!owner) return [];
+    return (ERA_PHOTOS[era.id] ?? []).map((photo) => ({
+      eraId: era.id,
+      photo,
+      ownerId: owner.user.id,
+      storageKey: storageKeyOf(era.id, photo.id),
+      source: path.join(sourceDir, era.id, `${photo.id}.jpg`),
+    }));
+  });
+
+  const copied = await Promise.all(
+    candidates.map(async (c) => {
       try {
-        const source = path.join(sourceDir, era.id, `${photo.id}.jpg`);
-        const { size } = await fs.stat(source);
-        await fs.copyFile(source, target).catch(async (error: NodeJS.ErrnoException) => {
-          if (error.code !== 'EEXIST') throw error;
-        });
-        wanted.push({ eraId: era.id, photo, ownerId: owner.user.id, storageKey, size });
+        const body = await fs.readFile(c.source);
+        if (!(await storage.exists(c.storageKey))) await storage.put(c.storageKey, body, 'image/jpeg');
+        return { ...c, size: body.length };
       } catch (error) {
-        log?.warn({ err: error, photo: `${era.id}/${photo.id}` }, 'era photo missing; characters will not share it');
+        log?.warn({ err: error, photo: `${c.eraId}/${c.photo.id}` }, 'era photo unavailable; characters will not share it');
+        return null;
       }
-    }
-  }
+    }),
+  );
+  const wanted = copied.filter((c) => c !== null);
   if (wanted.length === 0) return new EraPhotos(new Map());
 
   await db
