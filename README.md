@@ -8,9 +8,10 @@ First built in 2019 on the MEAN stack, rebuilt in 2026 as a TypeScript monorepo:
 
 - **Rooms**: start a room on any topic; see who's here and who's typing; message history with infinite scroll.
 - **Media**: paste, drop or attach PNG, JPEG, GIF and WebP images and WebM/MP4 videos.
-- **Watch parties**: pin a YouTube video to a room, or paste YouTube links that play inline (click-to-load, privacy-enhanced embeds).
+- **Watch parties**: watch a YouTube video together, in sync. YouTube rooms open with one; any other room can start one. The room owner controls playback (or lets everyone), anyone can add to the queue, and a shared YouTube link has a "Watch together" button (see [Watch parties](#watch-parties)).
+- **Moderation**: a word filter blocks slurs and masks swearing; Claude checks images before they're posted and reviews messages just after; anyone can report a message; repeat offenders are muted (see [Moderation](#moderation)).
 - **Private rooms**: lock a room with a password; invited friends get in without it.
-- **Era rooms**: hang out in 1927, 1956, 1969, 1977, 1985 or 1996 with AI characters of the time, played by Claude (see [AI era rooms](#ai-era-rooms)).
+- **Era rooms**: hang out in 1927, 1956, 1969, 1977, 1985 or 1996 with AI characters of the time, played by Claude, who sometimes share period photos (see [AI era rooms](#ai-era-rooms)).
 - **Friends**: requests, online status, room invites and live notifications.
 - **Profiles**: avatar, password change (signs out other devices), privacy settings.
 
@@ -45,12 +46,14 @@ Run from the repository root:
 ```
 apps/
   server/            Fastify API, Socket.io, Drizzle ORM
-    src/routes/      HTTP endpoints (auth, rooms, social, uploads, eras)
-    src/ai/          Era rooms: decade references, characters, prompts, Claude calls, the director
-    src/realtime/    Socket.io handlers and presence tracking
+    src/routes/      HTTP endpoints (auth, rooms, messages, social, uploads, eras)
+    src/ai/          Era rooms: decade references, characters, photos, prompts, Claude calls, the director
+    src/moderation/  Word filter, Claude text and image checks, reports, strikes and mutes
+    src/realtime/    Socket.io handlers, presence tracking and watch parties
     src/services/    Business logic shared by HTTP and sockets
     src/db/          Schema and database connection
     drizzle/         SQL migrations, applied automatically on startup
+    assets/          Public-domain period photos the era characters can share
     test/            Integration tests against an in-memory database
   web/               React 19 + Vite + Tailwind CSS
     src/pages/       Screens (rooms, room, friends, profile, sign in)
@@ -78,6 +81,9 @@ Every setting is optional in development. Copy [`apps/server/.env.example`](apps
 | `AI_ENABLED` | `true` if `ANTHROPIC_API_KEY` is set | Era rooms and their AI characters. Set to `true` after `ant auth login`. |
 | `AI_DAILY_BUDGET_USD` | `5` | Most the AI characters may spend per UTC day, across all rooms |
 | `AI_ROOM_DAILY_BUDGET_USD` | `1` | Most they may spend per room per UTC day |
+| `MODERATION_AI` | same as `AI_ENABLED` | Claude checks images and reviews messages. The word filter always runs. |
+| `MODERATION_DAILY_BUDGET_USD` | `2` | Most moderation checks may spend per UTC day; after that only the word filter runs |
+| `ERA_PHOTO_DIR` | `./assets/era-photos` | The period photos characters share (copied into `UPLOAD_DIR` at startup) |
 
 ## Deploying
 
@@ -103,6 +109,26 @@ An era room is set in a particular summer of a decade (July 1927, July 1956, lat
 - **Staying in period**: each decade has a reference sheet in [`apps/server/src/ai/eras/`](apps/server/src/ai/eras) covering prices, technology, what hasn't been invented yet, the news, culture and slang. The characters keep the period flavor without its bigotry.
 - **Cost**: the rules, the decade sheet and the character sheets are sent first and cached, so later replies in the same era read them at a tenth of the price or less. Expect roughly half a cent to a cent per reply. Every call is recorded in the `ai_usage` table, and the daily budgets above stop the characters when they're reached.
 - **Refusals**: requests opt in to the API's server-side fallback (`fallbacks: "default"`), so if the model declines, the API retries on the model it recommends. If every model declines, the half-written reply disappears and the character stays quiet.
+- **Period photos**: each decade has a few public-domain photos (a 1920s soda fountain, the 1956 drive-in ad, Apollo 11 crowds, the Viking picture of Mars, the Statue of Liberty under scaffolding, the Hubble Deep Field, and more), listed with credits in [`apps/server/src/ai/eras/photos.ts`](apps/server/src/ai/eras/photos.ts). Now and then a character shares one with its message, and never the same one twice in a row in a room. The photos are from Wikimedia Commons, resized, with their metadata stripped.
+
+## Moderation
+
+Three layers, in [`apps/server/src/moderation/`](apps/server/src/moderation):
+
+1. **Word filter** (free, always on): messages with slurs are refused; vulgar words are masked (`f***`); usernames and room topics with slurs are refused. It sees through leetspeak, repeated letters, spacing, accents and look-alike letters, and matches whole words so "Scunthorpe" and "assassin" are fine. The lists are in `wordlist.ts`, ROT13-encoded so the file isn't a wall of slurs.
+2. **Claude** (when `MODERATION_AI` is on): every image is checked before it's stored (animated GIFs by three frames), and text messages are reviewed in small batches a couple of seconds after they're posted, with a few earlier lines for context. Clear violations (hate, harassment, sexual content, threats, encouraging self-harm, scams) are removed for everyone, and the author is told why. It uses `claude-opus-5-5` at low effort with structured output and the same refusal fallback as era rooms. Budget: about half a cent per image and about a cent per batch of messages, capped by `MODERATION_DAILY_BUDGET_USD`. When the budget runs out, images and messages go through with the word filter only.
+3. **People**: anyone can report a message (it's reviewed straight away, and three separate reports remove it), authors can delete their own messages, and room owners can delete any message in their room.
+
+Blocked and removed messages count as strikes. Three strikes in 24 hours mutes the user for 15 minutes, doubling with each further strike, up to a day. Everything is logged in the `moderation_events` table. Videos aren't checked automatically (only reports catch them), and nothing reviews messages when Claude isn't set up beyond the word filter.
+
+## Watch parties
+
+The server keeps each room's player state (video, playing or paused, position at a server timestamp, queue) in memory, in [`apps/server/src/realtime/watch.ts`](apps/server/src/realtime/watch.ts). Every player follows it: clients measure their clock offset from the server, work out where the video should be, and correct any drift over 1.5 seconds. The player in [`apps/web/src/components/WatchParty.tsx`](apps/web/src/components/WatchParty.tsx) wraps YouTube's IFrame API with YouTube's own controls hidden and draws its own: play/pause, seek, volume, resync, full screen and the queue. Browsers only play sound after a click, so viewers join with one.
+
+- The room owner controls playback, and can let everyone control it. Anyone can control while the owner isn't in the room, so nobody's stuck.
+- Anyone can add videos to the queue and remove their own; when a video ends, the next one starts.
+- When the last person leaves, the video pauses where it was.
+- State lives in server memory, so a restart resets watch parties (YouTube rooms come back with their video cued up).
 
 ### Setting up Claude credentials
 
@@ -128,7 +154,7 @@ On Render, add `ANTHROPIC_API_KEY` as a secret environment variable. Use an API 
 
 ## Roadmap
 
-- Room owner tools: edit the topic, delete messages, kick and ban
+- Room owner tools: edit the topic, kick and ban (owners can already delete messages)
 - Email verification and password reset
 - Object storage (S3 or R2) for uploads, with image thumbnails
 - Horizontal scaling: Socket.io Redis adapter and shared presence

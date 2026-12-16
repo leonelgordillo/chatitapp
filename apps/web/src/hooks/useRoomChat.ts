@@ -1,4 +1,14 @@
-import type { BotStream, BotStreamEnd, ChatMessage, MessagePage, RoomPresence, SendMessageInput, UserSummary } from '@chatit/shared';
+import type {
+  BotStream,
+  BotStreamEnd,
+  ChatMessage,
+  MessagePage,
+  MessageRemoval,
+  MessageRemoved,
+  RoomPresence,
+  SendMessageInput,
+  UserSummary,
+} from '@chatit/shared';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, errorMessage } from '../lib/api';
 import { getSocket } from '../lib/socket';
@@ -22,6 +32,12 @@ function merge(current: ChatMessage[], incoming: ChatMessage[]): ChatMessage[] {
   return [...byId.values()].sort((a, b) => a.id - b.id);
 }
 
+function markRemoved(current: ChatMessage[], messageId: number, removed: MessageRemoval): ChatMessage[] {
+  return current.map((message) =>
+    message.id === messageId ? { ...message, body: '', attachment: null, youtubeId: null, removed } : message,
+  );
+}
+
 /**
  * Everything a chat room needs: history with paging, live messages, who is
  * here, who is typing, and sending. Joins the room's socket channel on every
@@ -39,6 +55,8 @@ export function useRoomChat(roomId: string, myId: string) {
   const [streams, setStreams] = useState<(BotStream & { at: number })[]>([]);
 
   const joined = useRef(false);
+  /** Bumped on every successful join (and reset on disconnect), so room features can resync. */
+  const [joinCount, setJoinCount] = useState(0);
   const newestId = useRef(0);
   const loadingOlderRef = useRef(false);
   const lastTypingSent = useRef(0);
@@ -84,6 +102,7 @@ export function useRoomChat(roomId: string, myId: string) {
         }
         joined.current = true;
         setMembers(result.users);
+        setJoinCount((count) => count + 1);
       } catch {
         // Timed out; the next reconnect tries again.
       }
@@ -101,6 +120,9 @@ export function useRoomChat(roomId: string, myId: string) {
       const authorId = message.author?.id;
       if (authorId) setTyping((current) => current.filter((t) => t.user.id !== authorId));
     };
+    const onRemoved = (event: MessageRemoved) => {
+      if (event.roomId === roomId) setMessages((current) => markRemoved(current, event.messageId, event.removed));
+    };
     const onPresence = (presence: RoomPresence) => {
       if (presence.roomId === roomId) setMembers(presence.users);
     };
@@ -111,6 +133,7 @@ export function useRoomChat(roomId: string, myId: string) {
     };
     const onDisconnect = () => {
       joined.current = false;
+      setJoinCount(0);
       setStreams([]);
     };
     const onBotStream = (stream: BotStream) => {
@@ -126,6 +149,7 @@ export function useRoomChat(roomId: string, myId: string) {
     socket.on('connect', sync);
     socket.on('disconnect', onDisconnect);
     socket.on('message:new', onMessage);
+    socket.on('message:removed', onRemoved);
     socket.on('room:presence', onPresence);
     socket.on('room:typing', onTyping);
     socket.on('bot:stream', onBotStream);
@@ -137,6 +161,7 @@ export function useRoomChat(roomId: string, myId: string) {
       socket.off('connect', sync);
       socket.off('disconnect', onDisconnect);
       socket.off('message:new', onMessage);
+      socket.off('message:removed', onRemoved);
       socket.off('room:presence', onPresence);
       socket.off('room:typing', onTyping);
       socket.off('bot:stream', onBotStream);
@@ -220,5 +245,30 @@ export function useRoomChat(roomId: string, myId: string) {
     getSocket().emit('typing', { roomId });
   }, [roomId]);
 
-  return { messages, hasMore, status, error, members, typing, streams, loadingOlder, loadOlder, send, notifyTyping };
+  /** Deletes a message (your own, or any message in a room you own). */
+  const deleteMessage = useCallback(async (message: ChatMessage, by: MessageRemoval['by']) => {
+    await api<void>(`/messages/${message.id}`, { method: 'DELETE' });
+    setMessages((current) => markRemoved(current, message.id, { by, reason: null }));
+  }, []);
+
+  const reportMessage = useCallback(async (message: ChatMessage, reason: string) => {
+    await api<void>(`/messages/${message.id}/report`, { method: 'POST', json: reason ? { reason } : {} });
+  }, []);
+
+  return {
+    messages,
+    hasMore,
+    status,
+    error,
+    members,
+    typing,
+    streams,
+    loadingOlder,
+    loadOlder,
+    send,
+    notifyTyping,
+    deleteMessage,
+    reportMessage,
+    joinCount,
+  };
 }

@@ -98,6 +98,7 @@ export async function createRoom(ctx: AppContext, owner: SessionUser, input: Cre
   if (input.kind === 'youtube' && !youtubeId) throw badRequest('Enter a valid YouTube video link');
   const { eraId, eraCast } = input.kind === 'era' ? eraCastFor(ctx, input) : { eraId: null, eraCast: null };
   const passwordHash = input.password ? await hashPassword(input.password) : null;
+  const topic = ctx.moderation.screenTopic(input.topic);
 
   for (let attempt = 1; ; attempt++) {
     const id = generateRoomId();
@@ -106,7 +107,7 @@ export async function createRoom(ctx: AppContext, owner: SessionUser, input: Cre
         const created = first(
           await tx
             .insert(rooms)
-            .values({ id, topic: input.topic, kind: input.kind, youtubeId, eraId, eraCast, ownerId: owner.id, passwordHash })
+            .values({ id, topic, kind: input.kind, youtubeId, eraId, eraCast, ownerId: owner.id, passwordHash })
             .returning(),
         );
         await tx.insert(roomMembers).values({ roomId: id, userId: owner.id, role: 'owner' });

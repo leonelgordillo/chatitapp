@@ -1,4 +1,4 @@
-import type { ChatMessage } from '@chatit/shared';
+import type { ChatMessage, RoomSummary, WatchState } from '@chatit/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -9,10 +9,53 @@ import { Toaster } from './components/Toaster';
 import { meKey } from './hooks/auth';
 import { RealtimeProvider } from './hooks/realtime';
 import { setUnauthorizedHandler } from './lib/api';
+import type { PlayerEvents, VideoPlayer } from './lib/watch';
 import { alice, eras, FakeSocket, lockedRoom, lofiRoom, mallRoom, me, message, mockApi, roxy } from './test/fixtures';
 
 const sockets = vi.hoisted(() => ({ current: null as unknown }));
 vi.mock('./lib/socket', () => ({ getSocket: () => sockets.current }));
+
+/** Stands in for YouTube's player. */
+class FakePlayer implements VideoPlayer {
+  time = 0;
+  playing = false;
+  loaded: [videoId: string, start: number, play: boolean][] = [];
+  calls: string[] = [];
+  load(videoId: string, start: number, play: boolean) {
+    this.loaded.push([videoId, start, play]);
+    this.time = start;
+    this.playing = play;
+  }
+  play() {
+    this.calls.push('play');
+    this.playing = true;
+  }
+  pause() {
+    this.calls.push('pause');
+    this.playing = false;
+  }
+  seek(seconds: number) {
+    this.calls.push(`seek:${Math.round(seconds)}`);
+    this.time = seconds;
+  }
+  currentTime = () => this.time;
+  duration = () => 300;
+  isPlaying = () => this.playing;
+  setVolume() {}
+  setMuted() {}
+  destroy() {}
+}
+const players = vi.hoisted(() => ({ list: [] as unknown[] }));
+vi.mock('./lib/watch', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./lib/watch')>()),
+  createYouTubePlayer: (_host: HTMLElement, events: PlayerEvents) => {
+    const player = new FakePlayer();
+    players.list.push(player);
+    setTimeout(() => events.onReady());
+    return player;
+  },
+}));
+const lastPlayer = () => players.list.at(-1) as FakePlayer;
 
 let socket: FakeSocket;
 beforeEach(() => {
@@ -136,8 +179,8 @@ describe('a chat room', () => {
     const people = screen.getAllByRole('complementary', { name: 'People here' })[0]!;
     expect(await within(people).findByText('alice')).toBeTruthy();
     expect(within(people).getByText('leo')).toBeTruthy();
-    // The watch party's pinned video is ready to play.
-    expect(screen.getByRole('button', { name: 'Play YouTube video' })).toBeTruthy();
+    // A YouTube room opens with its watch party.
+    expect(screen.getByRole('region', { name: 'Watch party' })).toBeTruthy();
   });
 
   it('sends messages and shows live ones for this room only', async () => {
@@ -276,5 +319,205 @@ describe('creating an era room', () => {
       eraId: '1950s',
       cast: ['dottie', 'rusty'],
     });
+  });
+});
+
+describe('moderation in a room', () => {
+  const mine = () => message({ id: 501, roomId: mallRoom.id, author: me, body: 'my message' });
+  const theirs = () => message({ id: 502, roomId: mallRoom.id, author: alice, body: 'their message' });
+
+  function openRoom(extra: Record<string, (init?: RequestInit) => [number, unknown]> = {}) {
+    const api = mockApi({
+      ...signedIn,
+      [`GET /api/rooms/${mallRoom.id}`]: () => [200, { room: mallRoom }],
+      [`GET /api/rooms/${mallRoom.id}/messages`]: () => [200, { messages: [mine(), theirs()], hasMore: false }],
+      ...extra,
+    });
+    socket.ack.mockImplementation(async (event: string) =>
+      event === 'room:join' ? { ok: true, users: [me] } : { ok: false, error: 'unexpected' },
+    );
+    renderApp(`/r/${mallRoom.id}`);
+    return api;
+  }
+
+  it('shows messages removed by moderation, with the reason', async () => {
+    openRoom();
+    await screen.findByText('their message');
+    act(() =>
+      socket.fire('message:removed', {
+        roomId: mallRoom.id,
+        messageId: 502,
+        removed: { by: 'moderation', reason: 'Insulting another member' },
+      }),
+    );
+    expect(await screen.findByText(/Removed by moderation/)).toBeTruthy();
+    expect(screen.getByText(/Insulting another member/)).toBeTruthy();
+    expect(screen.queryByText('their message')).toBeNull();
+  });
+
+  it('lets you delete your own message after confirming', async () => {
+    const api = openRoom({ 'DELETE /api/messages/501': () => [204, null] });
+    const user = userEvent.setup();
+    await screen.findByText('my message');
+    // Only your own messages can be deleted here (you don't own this room)...
+    expect(screen.getAllByRole('button', { name: 'Delete message' })).toHaveLength(1);
+    // ...and only other people's can be reported.
+    expect(screen.getAllByRole('button', { name: 'Report message' })).toHaveLength(1);
+
+    await user.click(screen.getByRole('button', { name: 'Delete message' }));
+    await user.click(within(screen.getByRole('group', { name: 'Confirm delete' })).getByRole('button', { name: 'Delete' }));
+    expect(await screen.findByText('Message deleted')).toBeTruthy();
+    expect(api.mock.calls.some(([url, init]) => String(url).endsWith('/api/messages/501') && init?.method === 'DELETE')).toBe(true);
+  });
+
+  it('reports a message with an optional reason', async () => {
+    let sent: unknown;
+    openRoom({
+      'POST /api/messages/502/report': (init) => {
+        sent = JSON.parse(String(init?.body));
+        return [204, null];
+      },
+    });
+    const user = userEvent.setup();
+    await screen.findByText('their message');
+    await user.click(screen.getByRole('button', { name: 'Report message' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Report message' });
+    await user.type(within(dialog).getByRole('textbox'), 'spam');
+    await user.click(within(dialog).getByRole('button', { name: 'Report' }));
+    expect(await screen.findByText("Thanks for reporting it. We'll take a look.")).toBeTruthy();
+    expect(sent).toEqual({ reason: 'spam' });
+  });
+
+  it('shows moderation notices', async () => {
+    openRoom();
+    await screen.findByText('my message');
+    act(() => socket.fire('moderation:notice', { message: 'Your message was removed: Spam' }));
+    expect(await screen.findByText('Your message was removed: Spam')).toBeTruthy();
+  });
+});
+
+describe('watch parties', () => {
+  const watchState = (overrides: Partial<WatchState> = {}): WatchState => ({
+    roomId: lofiRoom.id,
+    videoId: 'dQw4w9WgXcQ',
+    title: 'Never Gonna Give You Up',
+    playing: true,
+    position: 10,
+    serverTime: Date.now(),
+    control: 'owner',
+    queue: [],
+    lastAction: null,
+    ...overrides,
+  });
+
+  function openRoom(room: RoomSummary, state: WatchState, members = [me, alice]) {
+    mockApi({
+      ...signedIn,
+      [`GET /api/rooms/${room.id}`]: () => [200, { room }],
+      [`GET /api/rooms/${room.id}/messages`]: () => [200, { messages: [], hasMore: false }],
+    });
+    socket.ack.mockImplementation(async (event: string) => {
+      if (event === 'room:join') return { ok: true, users: members };
+      if (event === 'watch:get') return { ok: true, state, now: Date.now() };
+      if (event === 'watch:control') return { ok: true, state };
+      return { ok: false, error: 'unexpected' };
+    });
+    renderApp(`/r/${room.id}`);
+  }
+
+  const controls = () =>
+    socket.ack.mock.calls.filter(([event]) => event === 'watch:control').map(([, payload]) => payload as Record<string, unknown>);
+
+  it('cues the room video, then plays in sync once you join', async () => {
+    const opened = Date.now();
+    openRoom(lofiRoom, watchState({ serverTime: opened }));
+    const join = await screen.findByRole('button', { name: 'Join the watch party' });
+    await waitFor(() => expect(lastPlayer().loaded).toHaveLength(1));
+    const [videoId, start, play] = lastPlayer().loaded[0]!;
+    expect(videoId).toBe('dQw4w9WgXcQ');
+    // Ten seconds in when the room was opened, plus however long loading took.
+    expect(start).toBeGreaterThanOrEqual(10);
+    expect(start).toBeLessThanOrEqual(10 + (Date.now() - opened) / 1000 + 0.5);
+    // Not before you join: browsers block sound until you click.
+    expect(play).toBe(false);
+
+    await userEvent.setup().click(join);
+    expect(lastPlayer().calls).toContain('play');
+    expect(screen.getByText('Never Gonna Give You Up')).toBeTruthy();
+  });
+
+  it('follows pauses and seeks from the room', async () => {
+    openRoom(lofiRoom, watchState());
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Join the watch party' }));
+    const player = lastPlayer();
+    act(() =>
+      socket.fire(
+        'watch:state',
+        watchState({ playing: false, position: 95, serverTime: Date.now(), lastAction: { by: alice, action: 'pause' } }),
+      ),
+    );
+    await waitFor(() => expect(player.calls).toContain('seek:95'));
+    expect(player.calls.at(-1)).toBe('pause');
+    expect(screen.getByText('alice paused')).toBeTruthy();
+  });
+
+  it("leaves the controls to the owner while they're here", async () => {
+    openRoom(lofiRoom, watchState());
+    await screen.findByRole('button', { name: 'Join the watch party' });
+    expect(await screen.findByText('alice controls playback')).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Pause' }) as HTMLButtonElement).disabled).toBe(true);
+    // Anyone can still suggest a video.
+    expect(screen.queryByRole('button', { name: 'Play now' })).toBeNull();
+  });
+
+  it('sends play and pause when everyone may control', async () => {
+    openRoom(lofiRoom, watchState({ control: 'everyone' }));
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Join the watch party' }));
+    await user.click(screen.getByRole('button', { name: 'Pause' }));
+    expect(controls().at(-1)).toMatchObject({ roomId: lofiRoom.id, action: 'pause' });
+  });
+
+  it('starts a watch party in a general room', async () => {
+    const hangout: RoomSummary = { ...lofiRoom, id: 'RoomDDDDDD', topic: 'Hangout', kind: 'general', youtubeId: null };
+    // The owner isn't here, so anyone can start one.
+    openRoom(hangout, watchState({ roomId: hangout.id, videoId: null, playing: false, title: null }), [me]);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Watch together' }));
+    expect(screen.getByText(/Nothing's playing/)).toBeTruthy();
+    await user.type(screen.getByRole('textbox', { name: 'YouTube link' }), 'https://youtu.be/9bZkp7q19f0');
+    await user.click(screen.getByRole('button', { name: 'Play now' }));
+    expect(controls().at(-1)).toEqual({ roomId: hangout.id, action: 'load', url: 'https://youtu.be/9bZkp7q19f0' });
+  });
+
+  it("plays suggested videos when nothing's playing yet", async () => {
+    const hangout: RoomSummary = { ...lofiRoom, id: 'RoomEEEEEE', topic: 'Hangout', kind: 'general', youtubeId: null };
+    const suggestion = { key: 'k1', videoId: '9bZkp7q19f0', title: 'Gangnam Style', addedBy: alice };
+    openRoom(hangout, watchState({ roomId: hangout.id, videoId: null, playing: false, title: null, queue: [suggestion] }), [me]);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Watch together' }));
+    expect(screen.getByText('Gangnam Style')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Play the queue' }));
+    expect(controls().at(-1)).toEqual({ roomId: hangout.id, action: 'next' });
+  });
+
+  it('keeps a link the server refuses, with the reason', async () => {
+    const hangout: RoomSummary = { ...lofiRoom, id: 'RoomFFFFFF', topic: 'Hangout', kind: 'general', youtubeId: null };
+    openRoom(hangout, watchState({ roomId: hangout.id, videoId: null, playing: false, title: null }), [me]);
+    socket.ack.mockImplementation(async (event: string) => {
+      if (event === 'room:join') return { ok: true, users: [me] };
+      if (event === 'watch:get') {
+        return { ok: true, state: watchState({ roomId: hangout.id, videoId: null, playing: false, title: null }), now: Date.now() };
+      }
+      if (event === 'watch:control') return { ok: false, error: "That isn't a valid YouTube video link" };
+      return { ok: false, error: 'unexpected' };
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Watch together' }));
+    const input = screen.getByRole('textbox', { name: 'YouTube link' }) as HTMLInputElement;
+    await user.type(input, 'https://example.com/video');
+    await user.click(screen.getByRole('button', { name: 'Add to queue' }));
+    expect((await screen.findByRole('alert')).textContent).toBe("That isn't a valid YouTube video link");
+    expect(input.value).toBe('https://example.com/video');
   });
 });

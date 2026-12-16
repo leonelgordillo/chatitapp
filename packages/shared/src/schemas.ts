@@ -106,6 +106,30 @@ export const sendMessageSchema = z.discriminatedUnion('kind', [
 ]);
 export type SendMessageInput = z.infer<typeof sendMessageSchema>;
 
+export const messageIdSchema = z.coerce.number().int().positive();
+
+export const reportMessageSchema = z.object({
+  reason: z.string().trim().max(200, 'Keep the reason under 200 characters').optional(),
+});
+
+const position = z.number().finite().min(0).max(24 * 60 * 60);
+const videoUrl = z.string().trim().min(1, 'Paste a YouTube link').max(500);
+
+export const watchControlSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('play'), position }),
+  z.object({ action: z.literal('pause'), position }),
+  z.object({ action: z.literal('seek'), position }),
+  z.object({ action: z.literal('load'), url: videoUrl }),
+  z.object({ action: z.literal('queue'), url: videoUrl }),
+  z.object({ action: z.literal('dequeue'), key: z.string().max(64) }),
+  z.object({ action: z.literal('next') }),
+  z.object({ action: z.literal('ended'), videoId: z.string().max(20) }),
+  z.object({ action: z.literal('setControl'), control: z.enum(['owner', 'everyone']) }),
+  z.object({ action: z.literal('stop') }),
+]);
+
+export const MAX_WATCH_QUEUE = 50;
+
 export const messagePageSchema = z.object({
   before: z.coerce.number().int().positive().optional(),
   limit: z.coerce.number().int().min(1).max(100).default(50),

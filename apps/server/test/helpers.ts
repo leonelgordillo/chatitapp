@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { ClientToServerEvents, Me, ServerToClientEvents } from '@chatit/shared';
 import type { FastifyInstance } from 'fastify';
 import { io as connectSocket, type Socket } from 'socket.io-client';
@@ -19,6 +20,7 @@ export function testConfig(overrides: Partial<Config> = {}): Config {
     databaseUrl: null,
     pgliteDir: null, // in-memory Postgres
     uploadDir: fs.mkdtempSync(path.join(os.tmpdir(), 'chatit-test-uploads-')),
+    eraPhotoDir: fileURLToPath(new URL('../assets/era-photos', import.meta.url)),
     webDistDir: null,
     allowedOrigins: [WEB_ORIGIN],
     sessionTtlMs: 7 * 24 * 60 * 60 * 1000,
@@ -28,6 +30,7 @@ export function testConfig(overrides: Partial<Config> = {}): Config {
     trustProxy: false,
     rateLimit: false,
     ai: { enabled: false, dailyBudgetUsd: 5, roomDailyBudgetUsd: 1 },
+    moderation: { ai: false, dailyBudgetUsd: 2 },
     ...overrides,
   };
 }

@@ -1,5 +1,5 @@
 import { youtubeEmbedUrl, youtubeThumbnailUrl, type ChatMessage } from '@chatit/shared';
-import { Play } from 'lucide-react';
+import { Play, Tv } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { cn } from '../lib/format';
 
@@ -66,8 +66,22 @@ export function YouTubeEmbed({ videoId, className }: { videoId: string; classNam
   );
 }
 
-export function MessageBody({ message }: { message: ChatMessage }) {
-  const { attachment } = message;
+const REMOVED_TEXT = {
+  author: 'Message deleted',
+  owner: 'Removed by the room owner',
+  moderation: 'Removed by moderation',
+} as const;
+
+export function MessageBody({ message, onWatchVideo }: { message: ChatMessage; onWatchVideo?: (videoId: string) => void }) {
+  const { attachment, removed } = message;
+  if (removed) {
+    return (
+      <p className="text-sm text-zinc-500 italic">
+        {REMOVED_TEXT[removed.by]}
+        {removed.reason && <span>: {removed.reason}</span>}
+      </p>
+    );
+  }
   return (
     <div className="flex min-w-0 flex-col gap-2">
       {message.body && <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{linkify(message.body)}</p>}
@@ -75,11 +89,14 @@ export function MessageBody({ message }: { message: ChatMessage }) {
         <a href={attachment.url} target="_blank" rel="noopener noreferrer" className="block w-fit">
           <img
             src={attachment.url}
-            alt="Shared image"
+            alt={attachment.alt ?? 'Shared image'}
             loading="lazy"
             className="max-h-80 max-w-full rounded-xl border border-ink-700 bg-ink-800 object-contain sm:max-w-md"
           />
         </a>
+      )}
+      {message.kind === 'image' && attachment?.credit && (
+        <p className="-mt-1 text-[11px] text-zinc-500">{attachment.credit}</p>
       )}
       {message.kind === 'video' && attachment && (
         <video
@@ -91,6 +108,15 @@ export function MessageBody({ message }: { message: ChatMessage }) {
         />
       )}
       {message.kind === 'youtube' && message.youtubeId && <YouTubeEmbed videoId={message.youtubeId} className="max-w-md" />}
+      {message.kind === 'youtube' && message.youtubeId && onWatchVideo && (
+        <button
+          type="button"
+          onClick={() => onWatchVideo(message.youtubeId!)}
+          className="inline-flex w-fit items-center gap-1.5 rounded-md bg-ink-800 px-2.5 py-1 text-xs font-medium text-zinc-200 hover:bg-ink-700"
+        >
+          <Tv className="size-3.5" aria-hidden /> Watch together
+        </button>
+      )}
     </div>
   );
 }

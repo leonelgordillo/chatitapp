@@ -1,5 +1,5 @@
 import type { BotStream, ChatMessage } from '@chatit/shared';
-import { ArrowDown, LoaderCircle, MessagesSquare } from 'lucide-react';
+import { ArrowDown, Flag, LoaderCircle, MessagesSquare, Trash2 } from 'lucide-react';
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { cn, formatDay, formatTime } from '../lib/format';
@@ -29,9 +29,27 @@ interface MessageListProps {
   /** AI characters' replies while they're being written. */
   streams?: BotStream[];
   emptyHint?: string;
+  /** The room owner can delete anyone's messages. */
+  ownerId?: string;
+  onDelete?: (message: ChatMessage) => Promise<void>;
+  onReport?: (message: ChatMessage) => void;
+  /** Plays a shared YouTube video in the room's watch party. */
+  onWatchVideo?: (videoId: string) => void;
 }
 
-export function MessageList({ messages, myId, hasMore, loadingOlder, onLoadOlder, streams = [], emptyHint }: MessageListProps) {
+export function MessageList({
+  messages,
+  myId,
+  hasMore,
+  loadingOlder,
+  onLoadOlder,
+  streams = [],
+  emptyHint,
+  ownerId,
+  onDelete,
+  onReport,
+  onWatchVideo,
+}: MessageListProps) {
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
@@ -128,7 +146,15 @@ export function MessageList({ messages, myId, hasMore, loadingOlder, onLoadOlder
                       <span className="h-px flex-1 bg-ink-700" />
                     </li>
                   )}
-                  <MessageRow message={message} groupStart={groupStart} />
+                  <MessageRow
+                    message={message}
+                    groupStart={groupStart}
+                    canDelete={!!onDelete && !message.removed && (message.author?.id === myId || ownerId === myId)}
+                    canReport={!!onReport && !message.removed && !!message.author && message.author.id !== myId}
+                    onDelete={onDelete}
+                    onReport={onReport}
+                    onWatchVideo={onWatchVideo}
+                  />
                 </Fragment>
               );
             })}
@@ -155,11 +181,70 @@ export function MessageList({ messages, myId, hasMore, loadingOlder, onLoadOlder
   );
 }
 
-function MessageRow({ message, groupStart }: { message: ChatMessage; groupStart: boolean }) {
+interface MessageRowProps {
+  message: ChatMessage;
+  groupStart: boolean;
+  canDelete: boolean;
+  canReport: boolean;
+  onDelete?: (message: ChatMessage) => Promise<void>;
+  onReport?: (message: ChatMessage) => void;
+  onWatchVideo?: (videoId: string) => void;
+}
+
+function MessageRow({ message, groupStart, canDelete, canReport, onDelete, onReport, onWatchVideo }: MessageRowProps) {
   const author = message.author;
   const time = formatTime(message.createdAt);
+  const [confirming, setConfirming] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  const confirmDelete = async () => {
+    if (!onDelete) return;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      await onDelete(message);
+      setConfirming(false);
+    } catch (error) {
+      setDeleteError(error instanceof Error ? error.message : "Couldn't delete that message");
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   return (
-    <li className={cn('group flex gap-3 rounded-lg px-2 py-0.5 hover:bg-ink-900/70', groupStart && 'mt-3 pt-1')}>
+    // tabIndex -1: on touch screens, which have no hover, tapping a message focuses it and shows its tools.
+    <li
+      tabIndex={-1}
+      className={cn('group relative flex gap-3 rounded-lg px-2 py-0.5 outline-none hover:bg-ink-900/70', groupStart && 'mt-3 pt-1')}
+    >
+      {(canDelete || canReport) && !confirming && (
+        // Faded out rather than hidden, so keyboard users can still tab to the buttons.
+        <div className="pointer-events-none absolute -top-3 right-2 flex items-center gap-0.5 rounded-lg border border-ink-700 bg-ink-850 p-0.5 opacity-0 shadow-lg group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100">
+          {canReport && (
+            <button
+              type="button"
+              onClick={() => onReport?.(message)}
+              aria-label="Report message"
+              title="Report"
+              className="rounded-md p-1.5 text-zinc-400 hover:bg-ink-700 hover:text-amber-300"
+            >
+              <Flag className="size-3.5" />
+            </button>
+          )}
+          {canDelete && (
+            <button
+              type="button"
+              onClick={() => setConfirming(true)}
+              aria-label="Delete message"
+              title="Delete"
+              className="rounded-md p-1.5 text-zinc-400 hover:bg-ink-700 hover:text-rose-400"
+            >
+              <Trash2 className="size-3.5" />
+            </button>
+          )}
+        </div>
+      )}
       <div className="w-9 shrink-0">
         {groupStart ? (
           author ? (
@@ -197,8 +282,25 @@ function MessageRow({ message, groupStart }: { message: ChatMessage; groupStart:
           </div>
         )}
         <div className="text-[15px] leading-relaxed text-zinc-200">
-          <MessageBody message={message} />
+          <MessageBody message={message} onWatchVideo={onWatchVideo} />
         </div>
+        {confirming && (
+          <div className="mt-1 flex flex-wrap items-center gap-2 text-xs" role="group" aria-label="Confirm delete">
+            <span className="text-zinc-400">Delete this message for everyone?</span>
+            <button
+              type="button"
+              onClick={() => void confirmDelete()}
+              disabled={deleting}
+              className="rounded-md bg-rose-600 px-2 py-1 font-medium text-white hover:bg-rose-500 disabled:opacity-60"
+            >
+              {deleting ? 'Deleting…' : 'Delete'}
+            </button>
+            <button type="button" onClick={() => setConfirming(false)} className="rounded-md px-2 py-1 text-zinc-300 hover:bg-ink-700">
+              Cancel
+            </button>
+            {deleteError && <span className="text-rose-400">{deleteError}</span>}
+          </div>
+        )}
       </div>
     </li>
   );

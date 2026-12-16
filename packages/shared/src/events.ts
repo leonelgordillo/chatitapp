@@ -1,5 +1,5 @@
 import type { SendMessageInput } from './schemas';
-import type { AppNotification, ChatMessage, UserSummary } from './types';
+import type { AppNotification, ChatMessage, MessageRemoval, UserSummary, WatchControl, WatchState } from './types';
 
 /** Acknowledgement callback used by client-to-server events. */
 export type AckResult<T extends object = object> = ({ ok: true } & T) | { ok: false; error: string };
@@ -10,6 +10,9 @@ export interface ClientToServerEvents {
   'room:leave': (payload: { roomId: string }) => void;
   'message:send': (payload: SendMessageInput, ack: Ack<{ message: ChatMessage }>) => void;
   'typing': (payload: { roomId: string }) => void;
+  /** The room's watch party and the server's clock, for syncing. Call again now and then to correct drift. */
+  'watch:get': (payload: { roomId: string }, ack: Ack<{ state: WatchState; now: number }>) => void;
+  'watch:control': (payload: { roomId: string } & WatchControl, ack: Ack<{ state: WatchState }>) => void;
 }
 
 export interface RoomPresence {
@@ -34,8 +37,18 @@ export interface BotStreamEnd {
   messageId: number | null;
 }
 
+export interface MessageRemoved {
+  roomId: string;
+  messageId: number;
+  removed: MessageRemoval;
+}
+
 export interface ServerToClientEvents {
   'message:new': (message: ChatMessage) => void;
+  /** A message was deleted by its author or the room owner, or removed by moderation. */
+  'message:removed': (payload: MessageRemoved) => void;
+  /** Sent only to the user concerned, e.g. "Your message was removed: ...". */
+  'moderation:notice': (payload: { message: string }) => void;
   'room:presence': (presence: RoomPresence) => void;
   'room:typing': (payload: { roomId: string; user: UserSummary }) => void;
   /** Online head-count for a room, for the room list. */
@@ -44,6 +57,7 @@ export interface ServerToClientEvents {
   'friend:presence': (payload: { userId: string; online: boolean }) => void;
   'friends:changed': () => void;
   'notification:new': (notification: AppNotification) => void;
+  'watch:state': (state: WatchState) => void;
   'bot:stream': (payload: BotStream) => void;
   'bot:stream:end': (payload: BotStreamEnd) => void;
 }

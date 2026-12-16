@@ -9,7 +9,8 @@ import { listMessages, postMessage } from '../services/messages';
 import type { Bot } from './bots';
 import { isCredentialsError, type GenerateResult, type ReplyGenerator } from './claude';
 import { findEra, type Era } from './eras';
-import { addresses, buildReplyParams, tidyReply, TRANSCRIPT_MESSAGES, type Trigger } from './prompt';
+import { EraPhotos } from './photos';
+import { addresses, buildReplyParams, photoTag, tidyReply, TRANSCRIPT_MESSAGES, type Trigger } from './prompt';
 import { recordUsage, spentSince, startOfUtcDay, type Outcome } from './usage';
 
 export interface DirectorOptions {
@@ -278,7 +279,10 @@ export class Director {
   private async withinBudget(roomId: string): Promise<boolean> {
     const { dailyBudgetUsd, roomDailyBudgetUsd } = this.ctx.config.ai;
     const today = startOfUtcDay(this.options.now());
-    const [total, room] = await Promise.all([spentSince(this.ctx.db, today), spentSince(this.ctx.db, today, roomId)]);
+    const [total, room] = await Promise.all([
+      spentSince(this.ctx.db, today, 'reply'),
+      spentSince(this.ctx.db, today, 'reply', roomId),
+    ]);
     const over = total >= dailyBudgetUsd * 1e6 ? 'all' : room >= roomDailyBudgetUsd * 1e6 ? roomId : null;
     if (!over) return true;
 
@@ -304,7 +308,20 @@ export class Director {
     const bot = this.pickBot(state, trigger, messages);
     if (!bot || !(await this.withinBudget(state.roomId)) || this.closed) return;
 
-    const params = buildReplyParams({ era: state.era, bots: ctx.ai.bots, bot, cast: state.cast, messages, trigger });
+    // Era photos already in the recent chat, so characters don't pass the same one around twice.
+    const sharedPhotos = messages.flatMap((message) => {
+      const shared = message.attachment ? EraPhotos.idFromUrl(message.attachment.url) : null;
+      return shared && shared.eraId === state.era.id ? [shared.photoId] : [];
+    });
+    const params = buildReplyParams({
+      era: state.era,
+      bots: ctx.ai.bots,
+      bot,
+      cast: state.cast,
+      messages,
+      trigger,
+      sharedPhotos,
+    });
     const roomId = state.roomId;
     const room = ctx.io.to(roomChannel(roomId));
     const streamId = randomUUID();
@@ -349,18 +366,23 @@ export class Director {
     let messageId: number | null = null;
     if (result) {
       const body = tidyReply(result.text, bot);
+      const tag = photoTag(result.text);
+      const photo = tag && !sharedPhotos.includes(tag) ? ctx.ai.photos.get(state.era.id, tag) : undefined;
       const outcome: Outcome =
         result.stopReason === 'refusal'
           ? 'refused'
           : result.stopReason === 'max_tokens' || result.stopReason === 'model_context_window_exceeded'
             ? 'truncated'
-            : body
+            : body || photo
               ? 'posted'
               : 'empty';
       await recordUsage(ctx.db, { roomId, botId: bot.user.id, model: result.model, outcome, attempts: result.attempts });
       if (outcome === 'posted' && !this.closed) {
         flush(); // the last words, in case the throttle was still holding them
-        messageId = (await postMessage(ctx, bot.user, { kind: 'text', roomId, body })).id;
+        const posted = photo
+          ? await postMessage(ctx, bot.user, { kind: 'attachment', roomId, uploadId: photo.uploadId, body }, { anyUpload: true })
+          : await postMessage(ctx, bot.user, { kind: 'text', roomId, body });
+        messageId = posted.id;
       } else if (outcome !== 'posted') {
         ctx.log.info({ roomId, bot: bot.key, outcome }, 'AI character stayed quiet');
       }

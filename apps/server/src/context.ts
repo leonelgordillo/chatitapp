@@ -3,10 +3,13 @@ import type { FastifyBaseLogger } from 'fastify';
 import type { Server } from 'socket.io';
 import type { BotRegistry } from './ai/bots';
 import type { Director } from './ai/director';
+import type { EraPhotos } from './ai/photos';
 import type { SessionUser } from './auth/sessions';
 import type { Config } from './config';
 import type { Db } from './db/client';
+import type { Moderator } from './moderation/moderator';
 import type { Presence } from './realtime/presence';
+import type { WatchParties } from './realtime/watch';
 
 export interface SocketData {
   user: SessionUser;
@@ -20,6 +23,8 @@ export interface AiContext {
   bots: BotRegistry;
   /** Decides when characters speak; null when AI is switched off. */
   director: Director | null;
+  /** Period photos characters can share. */
+  photos: EraPhotos;
 }
 
 /** Everything route handlers, socket handlers and services need. */
@@ -30,6 +35,8 @@ export interface AppContext {
   presence: Presence;
   log: FastifyBaseLogger;
   ai: AiContext;
+  moderation: Moderator;
+  watch: WatchParties;
 }
 
 export const roomChannel = (roomId: string) => `room:${roomId}`;

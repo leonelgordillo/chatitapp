@@ -193,6 +193,37 @@ describe('when characters speak', () => {
     expect(claude.calls).toHaveLength(before + 1);
   });
 
+  it('shares an era photo when the reply asks for one, and only once per room', async () => {
+    claude.script = () => ({ chunks: ['Check out ', 'the Statue of Liberty! ', '[photo:statue', '-of-liberty]'] });
+    const room = await createEraRoom(app, alice);
+    const socket = await joinedSocket(url, alice, room.id);
+    const reply = botReply(socket, room.id);
+    await say(app, alice, room.id, '@Roxy seen anything cool lately?');
+    const saved = await reply.saved;
+    reply.stop();
+    expect(saved).toMatchObject({
+      kind: 'image',
+      body: 'Check out the Statue of Liberty!',
+      attachment: {
+        url: '/uploads/era-1980s-statue-of-liberty.jpg',
+        alt: expect.stringContaining('Statue of Liberty'),
+        credit: expect.stringContaining('Public domain'),
+      },
+    });
+    // The tag never shows while streaming.
+    for (const update of reply.streamed) expect(update.text).not.toContain('[');
+    expect((await app.inject({ method: 'GET', url: saved.attachment!.url })).statusCode).toBe(200);
+
+    // Next time, the character is told it's been shared, and a repeat is posted as plain text.
+    const again = botReply(socket, room.id);
+    await say(app, alice, room.id, '@Roxy show me again?');
+    const second = await again.saved;
+    again.stop();
+    expect(second).toMatchObject({ kind: 'text', body: 'Check out the Statue of Liberty!', attachment: null });
+    const role = (claude.calls.at(-1)!.system as { text: string }[])[1]!.text;
+    expect(role).toContain("Photos already shared here (don't share these again): statue-of-liberty.");
+  });
+
   it('answers questions without a mention', async () => {
     const room = await createEraRoom(app, alice);
     const socket = await joinedSocket(url, alice, room.id);

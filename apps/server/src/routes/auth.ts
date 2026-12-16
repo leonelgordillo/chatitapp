@@ -13,6 +13,7 @@ import type { AppContext } from '../context';
 import { users } from '../db/schema';
 import { first, toMe } from '../lib/dto';
 import { badRequest, conflict, isUniqueViolation, parse, unauthorized } from '../lib/errors';
+import { isAcceptableName } from '../moderation/filter';
 import { storeMedia } from '../services/media';
 import { findUserByUsername } from '../services/users';
 
@@ -21,6 +22,7 @@ const authRateLimit = { rateLimit: { max: 10, timeWindow: '1 minute' } };
 export function authRoutes(app: FastifyInstance, ctx: AppContext) {
   app.post('/api/auth/register', { config: authRateLimit }, async (request, reply) => {
     const input = parse(registerSchema, request.body);
+    if (!isAcceptableName(input.username)) throw badRequest("That username isn't allowed");
     const passwordHash = await hashPassword(input.password);
     let user;
     try {
@@ -89,7 +91,7 @@ export function authRoutes(app: FastifyInstance, ctx: AppContext) {
     const me = requireUser(request);
     const file = await request.file();
     if (!file) throw badRequest('Choose an image to upload');
-    const upload = await storeMedia(ctx, me.id, await file.toBuffer(), {
+    const upload = await storeMedia(ctx, me, await file.toBuffer(), {
       allow: ['image'],
       maxImageBytes: ctx.config.maxAvatarBytes,
       maxVideoBytes: 0,

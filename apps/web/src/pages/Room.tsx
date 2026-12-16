@@ -1,15 +1,17 @@
-import type { BotCharacter, Friend, Me, RoomSummary, UserSummary } from '@chatit/shared';
+import type { BotCharacter, ChatMessage, Friend, Me, RoomSummary, UserSummary } from '@chatit/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, CirclePlay, Crown, Hourglass, Lock, MessagesSquare, UserPlus, Users, X } from 'lucide-react';
+import { ArrowLeft, Crown, Hourglass, Lock, MessagesSquare, Tv, UserPlus, Users, X } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router';
 import { Composer } from '../components/Composer';
-import { YouTubeEmbed } from '../components/Media';
 import { MessageList } from '../components/MessageList';
+import { useToast } from '../components/Toaster';
+import { canControlWatch, WatchParty } from '../components/WatchParty';
 import { AiBadge, Avatar, Button, EmptyState, ErrorNotice, Field, IconButton, Modal, Spinner } from '../components/ui';
 import { useMe } from '../hooks/auth';
 import { keys, useDocumentTitle, useFriends, useRoom } from '../hooks/queries';
 import { useRoomChat, type TypingUser } from '../hooks/useRoomChat';
+import { useWatchParty } from '../hooks/useWatchParty';
 import { api, ApiError, errorMessage } from '../lib/api';
 import { cn } from '../lib/format';
 
@@ -99,8 +101,20 @@ function ChatRoom({ room, me }: { room: RoomSummary; me: Me }) {
   const chat = useRoomChat(room.id, me.id);
   const [membersOpen, setMembersOpen] = useState(false);
   const [inviteOpen, setInviteOpen] = useState(false);
-  const [videoOpen, setVideoOpen] = useState(true);
-  const pinnedVideo = room.kind === 'youtube' ? room.youtubeId : null;
+  const [reporting, setReporting] = useState<ChatMessage | null>(null);
+  // Watch parties: open from the start in YouTube rooms; elsewhere they open when someone starts one.
+  const watchEnabled = room.kind !== 'era';
+  const party = useWatchParty(room.id, chat.joinCount, watchEnabled);
+  const [watchRequested, setWatchRequested] = useState(room.kind === 'youtube');
+  const [watchHidden, setWatchHidden] = useState(false);
+  const watchOpen = watchEnabled && !watchHidden && (watchRequested || !!party.state?.videoId);
+  const watchVideo = (videoId: string) => {
+    setWatchHidden(false);
+    setWatchRequested(true);
+    const url = `https://www.youtube.com/watch?v=${videoId}`;
+    const action = canControlWatch(party.state, room, me, chat.members) ? 'load' : 'queue';
+    party.control({ action, url }).catch(() => {});
+  };
   const cast = room.era?.cast ?? [];
   const firstName = cast[0]?.name;
 
@@ -128,9 +142,19 @@ function ChatRoom({ room, me }: { room: RoomSummary; me: Me }) {
               </Link>
             </p>
           </div>
-          {pinnedVideo && (
-            <IconButton label={videoOpen ? 'Hide video' : 'Show video'} onClick={() => setVideoOpen((open) => !open)}>
-              <CirclePlay className={cn('size-5', videoOpen && 'text-red-400')} />
+          {watchEnabled && (
+            <IconButton
+              label={watchOpen ? 'Hide the watch party' : 'Watch together'}
+              onClick={() => {
+                if (watchOpen) {
+                  setWatchHidden(true);
+                } else {
+                  setWatchHidden(false);
+                  setWatchRequested(true);
+                }
+              }}
+            >
+              <Tv className={cn('size-5', watchOpen && 'text-red-400')} />
             </IconButton>
           )}
           <IconButton label="Invite friends" onClick={() => setInviteOpen(true)}>
@@ -145,11 +169,7 @@ function ChatRoom({ room, me }: { room: RoomSummary; me: Me }) {
           </button>
         </header>
 
-        {pinnedVideo && videoOpen && (
-          <div className="border-b border-ink-700 bg-black/40 p-3">
-            <YouTubeEmbed videoId={pinnedVideo} className="mx-auto max-w-[min(48rem,calc(40vh*16/9))]" />
-          </div>
-        )}
+        {watchOpen && <WatchParty room={room} me={me} members={chat.members} party={party} />}
 
         {chat.status === 'loading' ? (
           <Spinner className="flex-1" label="Loading messages" />
@@ -165,6 +185,10 @@ function ChatRoom({ room, me }: { room: RoomSummary; me: Me }) {
             loadingOlder={chat.loadingOlder}
             onLoadOlder={() => void chat.loadOlder()}
             streams={chat.streams}
+            ownerId={room.owner.id}
+            onDelete={(message) => chat.deleteMessage(message, message.author?.id === me.id ? 'author' : 'owner')}
+            onReport={setReporting}
+            onWatchVideo={watchEnabled ? watchVideo : undefined}
             emptyHint={
               firstName
                 ? `It's ${room.era?.year}. Say hi, or @${firstName} to talk to a character.`
@@ -197,7 +221,66 @@ function ChatRoom({ room, me }: { room: RoomSummary; me: Me }) {
       )}
 
       <InviteDialog room={room} open={inviteOpen} onClose={() => setInviteOpen(false)} />
+      <ReportDialog message={reporting} onReport={chat.reportMessage} onClose={() => setReporting(null)} />
     </div>
+  );
+}
+
+function ReportDialog({
+  message,
+  onReport,
+  onClose,
+}: {
+  message: ChatMessage | null;
+  onReport: (message: ChatMessage, reason: string) => Promise<void>;
+  onClose: () => void;
+}) {
+  const toast = useToast();
+  const [reason, setReason] = useState('');
+  const report = useMutation({
+    mutationFn: (target: ChatMessage) => onReport(target, reason.trim()),
+    onSuccess: () => {
+      toast("Thanks for reporting it. We'll take a look.");
+      setReason('');
+      onClose();
+    },
+  });
+
+  const onSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    if (message) report.mutate(message);
+  };
+
+  return (
+    <Modal open={message !== null} onClose={onClose} title="Report message">
+      <form onSubmit={onSubmit} className="flex flex-col gap-4">
+        {message && (
+          <blockquote className="max-h-32 overflow-hidden rounded-lg border-l-2 border-ink-600 bg-ink-900 px-3 py-2 text-sm text-zinc-300">
+            <span className="font-semibold text-zinc-100">{message.author?.username}</span>{' '}
+            {message.body || (message.attachment ? '[image or video]' : message.youtubeId ? '[YouTube video]' : '')}
+          </blockquote>
+        )}
+        <p className="text-sm text-zinc-400">
+          Reported messages are reviewed straight away. If several people report the same message, it's removed.
+        </p>
+        {report.error && <ErrorNotice>{errorMessage(report.error)}</ErrorNotice>}
+        <Field
+          label="What's wrong with it? (optional)"
+          value={reason}
+          maxLength={200}
+          onChange={(e) => setReason(e.target.value)}
+          placeholder="e.g. harassment, spam"
+        />
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="secondary" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" loading={report.isPending}>
+            Report
+          </Button>
+        </div>
+      </form>
+    </Modal>
   );
 }
 

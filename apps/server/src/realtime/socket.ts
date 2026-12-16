@@ -1,4 +1,4 @@
-import { roomIdSchema, sendMessageSchema, type AckResult } from '@chatit/shared';
+import { roomIdSchema, sendMessageSchema, watchControlSchema, type AckResult, type WatchState } from '@chatit/shared';
 import type { FastifyInstance } from 'fastify';
 import { SESSION_COOKIE, validateSession } from '../auth/sessions';
 import { roomChannel, userChannel, type AppContext } from '../context';
@@ -56,6 +56,7 @@ export function setupRealtime(app: FastifyInstance, ctx: AppContext) {
     const user = socket.data.user;
     const me = toUserSummary(user);
     const limiter = new RateLimiter(8, 1);
+    const watchLimiter = new RateLimiter(10, 3);
 
     // Joins and leaves run one at a time per socket. Without this, a leave (or a
     // disconnect) that arrives while a join is still checking access would run
@@ -70,7 +71,9 @@ export function setupRealtime(app: FastifyInstance, ctx: AppContext) {
       const left = presence.leaveRoom(roomId, user.id, socket.id);
       if (!left) return;
       io.to(roomChannel(roomId)).emit('room:presence', { roomId, users: presence.roomUsers(roomId), left });
-      io.emit('lobby:online', { roomId, online: presence.roomCount(roomId) });
+      const online = presence.roomCount(roomId);
+      io.emit('lobby:online', { roomId, online });
+      if (online === 0) ctx.watch.onRoomEmpty(roomId);
     };
 
     // Handlers are attached synchronously, before any await, so no early events are dropped.
@@ -113,6 +116,33 @@ export function setupRealtime(app: FastifyInstance, ctx: AppContext) {
         reply({ ok: true, message });
       } catch (error) {
         if (!(error instanceof HttpError)) log.error({ err: error }, 'message:send failed');
+        reply({ ok: false, error: errorMessage(error) });
+      }
+    });
+
+    socket.on('watch:get', async (payload, ack) => {
+      const reply = ackOf<{ state: WatchState; now: number }>(ack);
+      try {
+        const roomId = parse(roomIdSchema, payload?.roomId);
+        if (!socket.rooms.has(roomChannel(roomId))) return reply({ ok: false, error: 'Join the room first' });
+        const state = await ctx.watch.state(roomId);
+        reply({ ok: true, state, now: Date.now() });
+      } catch (error) {
+        if (!(error instanceof HttpError)) log.error({ err: error }, 'watch:get failed');
+        reply({ ok: false, error: errorMessage(error) });
+      }
+    });
+
+    socket.on('watch:control', async (payload, ack) => {
+      const reply = ackOf<{ state: WatchState }>(ack);
+      try {
+        if (!watchLimiter.take()) return reply({ ok: false, error: 'Slow down a little' });
+        const roomId = parse(roomIdSchema, payload?.roomId);
+        const input = parse(watchControlSchema, payload);
+        if (!socket.rooms.has(roomChannel(roomId))) return reply({ ok: false, error: 'Join the room first' });
+        reply({ ok: true, state: await ctx.watch.control(user, roomId, input) });
+      } catch (error) {
+        if (!(error instanceof HttpError)) log.error({ err: error }, 'watch:control failed');
         reply({ ok: false, error: errorMessage(error) });
       }
     });

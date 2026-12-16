@@ -10,7 +10,7 @@ export function uploadRoutes(app: FastifyInstance, ctx: AppContext) {
     const me = requireUser(request);
     const file = await request.file();
     if (!file) throw badRequest('Choose a file to upload');
-    const upload = await storeMedia(ctx, me.id, await file.toBuffer(), {
+    const upload = await storeMedia(ctx, me, await file.toBuffer(), {
       allow: ['image', 'video'],
       maxImageBytes: ctx.config.maxImageBytes,
       maxVideoBytes: ctx.config.maxVideoBytes,

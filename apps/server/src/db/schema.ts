@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import {
+  bigint,
   bigserial,
   boolean,
   check,
@@ -27,6 +28,8 @@ export const users = pgTable(
     showCreatedRooms: boolean('show_created_rooms').notNull().default(true),
     /** Set for AI characters (e.g. "1980s:roxy"). They can't sign in, be friended or be invited. */
     botKey: text('bot_key'),
+    /** Set by automatic moderation after repeated violations; the user can't post until then. */
+    mutedUntil: timestamp('muted_until', { withTimezone: true }),
     createdAt: createdAt(),
   },
   (t) => [
@@ -98,6 +101,9 @@ export const uploads = pgTable(
     mime: text('mime').notNull(),
     kind: text('kind', { enum: ['image', 'video'] }).notNull(),
     size: integer('size').notNull(),
+    /** Description for screen readers and a credit line. Set for the era photos AI characters share. */
+    alt: text('alt'),
+    credit: text('credit'),
     createdAt: createdAt(),
   },
   (t) => [index('uploads_owner_idx').on(t.ownerId)],
@@ -116,6 +122,10 @@ export const messages = pgTable(
     body: text('body').notNull().default(''),
     attachmentId: uuid('attachment_id').references(() => uploads.id, { onDelete: 'set null' }),
     youtubeId: text('youtube_id'),
+    /** Removed messages keep their row (so history and moderation records line up) but lose their content. */
+    removedAt: timestamp('removed_at', { withTimezone: true }),
+    removedBy: text('removed_by', { enum: ['author', 'owner', 'moderation'] }),
+    removedReason: text('removed_reason'),
     createdAt: createdAt(),
   },
   (t) => [index('messages_room_id_idx').on(t.roomId, t.id)],
@@ -180,10 +190,12 @@ export const aiUsage = pgTable(
   {
     id: bigserial('id', { mode: 'number' }).primaryKey(),
     roomId: text('room_id').references(() => rooms.id, { onDelete: 'set null' }),
+    /** What the call was for: a character's reply or a moderation check. Each has its own budget. */
+    purpose: text('purpose', { enum: ['reply', 'moderation'] }).notNull().default('reply'),
     botId: uuid('bot_id').references(() => users.id, { onDelete: 'set null' }),
     /** The model that produced the reply (a fallback model if the first one declined). */
     model: text('model').notNull(),
-    outcome: text('outcome', { enum: ['posted', 'refused', 'truncated', 'empty', 'failed'] }).notNull(),
+    outcome: text('outcome', { enum: ['posted', 'refused', 'truncated', 'empty', 'failed', 'reviewed'] }).notNull(),
     inputTokens: integer('input_tokens').notNull().default(0),
     outputTokens: integer('output_tokens').notNull().default(0),
     cacheReadTokens: integer('cache_read_tokens').notNull().default(0),
@@ -192,6 +204,33 @@ export const aiUsage = pgTable(
     createdAt: createdAt(),
   },
   (t) => [index('ai_usage_created_idx').on(t.createdAt), index('ai_usage_room_idx').on(t.roomId, t.createdAt)],
+);
+
+/**
+ * Everything moderation did or was asked to do: messages blocked by the word
+ * filter, removed by the AI review, a room owner or reports, and reports
+ * themselves. Blocks and removals count as strikes towards an automatic mute.
+ */
+export const moderationEvents = pgTable(
+  'moderation_events',
+  {
+    id: bigserial('id', { mode: 'number' }).primaryKey(),
+    /** Whose content it was. */
+    userId: uuid('user_id').references(() => users.id, { onDelete: 'cascade' }),
+    roomId: text('room_id').references(() => rooms.id, { onDelete: 'set null' }),
+    messageId: bigint('message_id', { mode: 'number' }).references(() => messages.id, { onDelete: 'set null' }),
+    /** Set for reports. */
+    reporterId: uuid('reporter_id').references(() => users.id, { onDelete: 'set null' }),
+    source: text('source', { enum: ['filter', 'ai', 'report', 'owner'] }).notNull(),
+    action: text('action', { enum: ['blocked', 'removed', 'reported', 'muted'] }).notNull(),
+    category: text('category'),
+    reason: text('reason'),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index('moderation_events_user_idx').on(t.userId, t.createdAt),
+    index('moderation_events_message_idx').on(t.messageId),
+  ],
 );
 
 export type UserRow = typeof users.$inferSelect;
