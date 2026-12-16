@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import type { GenerateOptions, GenerateResult, ReplyGenerator } from '../src/ai/claude';
 import type { DirectorOptions } from '../src/ai/director';
 import { ERA_TOPICS } from '../src/ai/eras/topics';
-import { OUT_OF_BUDGET_TEXT } from '../src/ai/guide';
+import { CONNECTION_LOST_TEXT, OUT_OF_BUDGET_TEXT } from '../src/ai/guide';
 import { FALLBACK_BETA, MODEL, type ReplyParams } from '../src/ai/prompt';
 import { aiUsage, messages } from '../src/db/schema';
 import {
@@ -25,6 +25,8 @@ interface Script {
   stopReason?: string;
   /** Holds the reply until this settles. */
   hold?: Promise<unknown>;
+  /** Fails the call, as when Claude can't be reached. */
+  fail?: boolean;
 }
 
 /** Stands in for Claude: streams scripted text and reports fixed token usage ($0.006 a reply). */
@@ -34,8 +36,9 @@ class FakeClaude implements ReplyGenerator {
 
   async generate(params: ReplyParams, { signal, onText }: GenerateOptions): Promise<GenerateResult> {
     this.calls.push(params);
-    const { chunks, stopReason = 'end_turn', hold } = this.script(params);
+    const { chunks, stopReason = 'end_turn', hold, fail } = this.script(params);
     await hold;
+    if (fail) throw new Error('Connection to api.anthropic.com failed: ETIMEDOUT');
     for (const chunk of chunks) {
       await new Promise((resolve) => setTimeout(resolve, 5));
       if (signal.aborted) throw new Error('aborted');
@@ -608,6 +611,37 @@ describe('lesson rooms', () => {
     const res = await startRound(alice, room.id, { topicId: 'polio' });
     expect(res.statusCode).toBe(429);
     expect(res.json().error).toBe("The characters have used up today's talking time. Come back tomorrow for more rounds.");
+  });
+
+  it("skip a reply that couldn't reach Claude and carry on with the round", async () => {
+    const room = await createLessonRoom(alice);
+    const socket = await joinedSocket(url, alice, room.id);
+    const before = claude.calls.length;
+    let call = 0;
+    claude.script = () => (++call === 2 ? { chunks: [], fail: true } : { chunks: ['We walked again today.'] });
+    const ended = roundEnded(socket, room.id);
+    expect((await startRound(alice, room.id, { topicId: 'boycott' })).statusCode).toBe(201);
+    await ended;
+
+    // Three character turns and the wrap-up, plus the failed try that didn't count as a turn.
+    expect(claude.calls).toHaveLength(before + 5);
+    const messages = await history(room.id);
+    const characters = messages.filter((message) => message.author?.isBot && message.author.username !== 'Guide');
+    expect(characters.filter((message) => message.body === 'We walked again today.')).toHaveLength(3);
+    expect(messages.some((message) => message.body === CONNECTION_LOST_TEXT)).toBe(false);
+  });
+
+  it('stop a round, with a note from the guide, when Claude fails twice in a row', async () => {
+    const room = await createLessonRoom(alice);
+    const socket = await joinedSocket(url, alice, room.id);
+    const before = claude.calls.length;
+    claude.script = () => ({ chunks: [], fail: true });
+    const ended = roundEnded(socket, room.id);
+    const note = nextEvent(socket, 'message:new', (message: ChatMessage) => message.roomId === room.id && message.body === CONNECTION_LOST_TEXT);
+    expect((await startRound(alice, room.id, { topicId: 'boycott' })).statusCode).toBe(201);
+    await ended;
+    expect((await note).author?.username).toBe('Guide');
+    expect(claude.calls).toHaveLength(before + 2);
   });
 
   it('have a guide with a profile that lists lesson rooms', async () => {
