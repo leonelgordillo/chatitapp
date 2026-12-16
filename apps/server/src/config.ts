@@ -16,6 +16,20 @@ export interface ModerationConfig {
   dailyBudgetUsd: number;
 }
 
+/** Where uploads are kept: a local folder, or an S3-compatible bucket such as Cloudflare R2. */
+export type StorageConfig =
+  | { kind: 'disk' }
+  | {
+      kind: 's3';
+      endpoint: string;
+      bucket: string;
+      accessKeyId: string;
+      secretAccessKey: string;
+      region: string;
+      /** Public URL of the bucket; browsers load files from here. */
+      publicUrl: string;
+    };
+
 export interface Config {
   env: 'development' | 'test' | 'production';
   host: string;
@@ -24,8 +38,10 @@ export interface Config {
   databaseUrl: string | null;
   /** PGlite data directory; null keeps the database in memory (tests). */
   pgliteDir: string | null;
+  /** Upload folder when storage is "disk". */
   uploadDir: string;
-  /** The period photos AI characters share (copied into uploadDir at startup). */
+  storage: StorageConfig;
+  /** The period photos AI characters share (copied into upload storage at startup). */
   eraPhotoDir: string;
   /** Built web app to serve in production; null disables it. */
   webDistDir: string | null;
@@ -52,13 +68,20 @@ const envSchema = z.object({
   DATABASE_URL: z.string().min(1).optional(),
   PGLITE_DIR: z.string().default('./data/pglite'),
   UPLOAD_DIR: z.string().default('./data/uploads'),
+  UPLOAD_STORAGE: z.enum(['disk', 's3']).default('disk'),
+  S3_ENDPOINT: z.url().optional(),
+  S3_BUCKET: z.string().min(1).optional(),
+  S3_ACCESS_KEY_ID: z.string().min(1).optional(),
+  S3_SECRET_ACCESS_KEY: z.string().min(1).optional(),
+  S3_REGION: z.string().min(1).default('auto'),
+  S3_PUBLIC_URL: z.url().optional(),
   ERA_PHOTO_DIR: z.string().default('./assets/era-photos'),
   WEB_DIST_DIR: z.string().default('../web/dist'),
-  APP_ORIGIN: z.string().default('http://localhost:5173'),
+  APP_ORIGIN: z.string().optional(),
   SESSION_TTL_DAYS: z.coerce.number().positive().default(30),
   MAX_IMAGE_MB: z.coerce.number().positive().default(10),
   MAX_VIDEO_MB: z.coerce.number().positive().default(50),
-  TRUST_PROXY: bool.default(false),
+  TRUST_PROXY: bool.optional(),
   RATE_LIMIT: bool.default(true),
   AI_ENABLED: bool.optional(),
   AI_DAILY_BUDGET_USD: z.coerce.number().nonnegative().default(5),
@@ -67,6 +90,9 @@ const envSchema = z.object({
   MODERATION_DAILY_BUDGET_USD: z.coerce.number().nonnegative().default(2),
   ANTHROPIC_API_KEY: z.string().optional(),
   ANTHROPIC_AUTH_TOKEN: z.string().optional(),
+  // Set by Render on its services.
+  RENDER: z.string().optional(),
+  RENDER_EXTERNAL_URL: z.string().optional(),
 });
 
 const MB = 1024 * 1024;
@@ -82,6 +108,8 @@ export function configFromEnv(source: NodeJS.ProcessEnv = process.env): Config {
     throw new Error('DATABASE_URL is required in production');
   }
 
+  const storage = storageFromEnv(env);
+
   // On by default when a key is in the environment. After `ant auth login` there's
   // no variable to see, so set AI_ENABLED=true.
   const aiEnabled = env.AI_ENABLED ?? Boolean(env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN);
@@ -93,16 +121,21 @@ export function configFromEnv(source: NodeJS.ProcessEnv = process.env): Config {
     databaseUrl: env.DATABASE_URL ?? null,
     pgliteDir: path.resolve(env.PGLITE_DIR),
     uploadDir: path.resolve(env.UPLOAD_DIR),
+    storage,
     eraPhotoDir: path.resolve(env.ERA_PHOTO_DIR),
     webDistDir: path.resolve(env.WEB_DIST_DIR),
-    allowedOrigins: env.APP_ORIGIN.split(',')
+    // On Render the service's own URL works without setting anything; set APP_ORIGIN
+    // for a custom domain (comma-separate several).
+    allowedOrigins: (env.APP_ORIGIN || env.RENDER_EXTERNAL_URL || 'http://localhost:5173')
+      .split(',')
       .map((origin) => origin.trim())
       .filter(Boolean),
     sessionTtlMs: env.SESSION_TTL_DAYS * 24 * 60 * 60 * 1000,
     maxImageBytes: env.MAX_IMAGE_MB * MB,
     maxVideoBytes: env.MAX_VIDEO_MB * MB,
     maxAvatarBytes: 2 * MB,
-    trustProxy: env.TRUST_PROXY,
+    // Behind Render's load balancer, client addresses come from X-Forwarded-For.
+    trustProxy: env.TRUST_PROXY ?? env.RENDER === 'true',
     rateLimit: env.RATE_LIMIT,
     ai: {
       enabled: aiEnabled,
@@ -113,5 +146,31 @@ export function configFromEnv(source: NodeJS.ProcessEnv = process.env): Config {
       ai: env.MODERATION_AI ?? aiEnabled,
       dailyBudgetUsd: env.MODERATION_DAILY_BUDGET_USD,
     },
+  };
+}
+
+function storageFromEnv(env: z.infer<typeof envSchema>): StorageConfig {
+  if (env.UPLOAD_STORAGE === 'disk') return { kind: 'disk' };
+  const required = {
+    S3_ENDPOINT: env.S3_ENDPOINT,
+    S3_BUCKET: env.S3_BUCKET,
+    S3_ACCESS_KEY_ID: env.S3_ACCESS_KEY_ID,
+    S3_SECRET_ACCESS_KEY: env.S3_SECRET_ACCESS_KEY,
+    S3_PUBLIC_URL: env.S3_PUBLIC_URL,
+  };
+  const missing = Object.entries(required)
+    .filter(([, value]) => !value)
+    .map(([key]) => key);
+  if (missing.length > 0) {
+    throw new Error(`UPLOAD_STORAGE=s3 needs ${missing.join(', ')}`);
+  }
+  return {
+    kind: 's3',
+    endpoint: env.S3_ENDPOINT!,
+    bucket: env.S3_BUCKET!,
+    accessKeyId: env.S3_ACCESS_KEY_ID!,
+    secretAccessKey: env.S3_SECRET_ACCESS_KEY!,
+    region: env.S3_REGION,
+    publicUrl: env.S3_PUBLIC_URL!,
   };
 }

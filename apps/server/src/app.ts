@@ -5,6 +5,7 @@ import helmet from '@fastify/helmet';
 import multipart from '@fastify/multipart';
 import rateLimit from '@fastify/rate-limit';
 import fastifyStatic from '@fastify/static';
+import { sql } from 'drizzle-orm';
 import Fastify, { type FastifyError, type FastifyInstance, type FastifyReply, type FastifyServerOptions } from 'fastify';
 import { Server } from 'socket.io';
 import { seedBots } from './ai/bots';
@@ -27,6 +28,7 @@ import { messageRoutes } from './routes/messages';
 import { roomRoutes } from './routes/rooms';
 import { socialRoutes } from './routes/social';
 import { uploadRoutes } from './routes/uploads';
+import { diskStorage, s3Storage, type Storage } from './services/storage';
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
@@ -55,7 +57,14 @@ function loggerOptions(config: Config): FastifyServerOptions['logger'] {
   };
 }
 
-/** Test seams for the AI characters and moderation. */
+/** Upload keys the app creates: a UUID or era photo name plus an extension. */
+const STORAGE_KEY = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+
+function storageFor(config: Config): Storage {
+  return config.storage.kind === 's3' ? s3Storage(config.storage) : diskStorage(config.uploadDir);
+}
+
+/** Test seams for the AI characters, moderation and storage. */
 export interface AppDeps {
   replyGenerator?: ReplyGenerator;
   director?: Partial<DirectorOptions>;
@@ -63,13 +72,17 @@ export interface AppDeps {
   moderation?: Partial<ModeratorOptions>;
   /** Video titles for watch parties. Tests get no network lookups unless they pass one. */
   videoTitle?: VideoTitleLookup;
+  storage?: Storage;
 }
 
 export async function buildApp(config: Config, deps: AppDeps = {}): Promise<FastifyInstance> {
   const app = Fastify({ logger: loggerOptions(config), trustProxy: config.trustProxy, bodyLimit: 256 * 1024 });
   const database = await openDatabase(config);
   const bots = await seedBots(database.db, app.log);
-  const photos = await seedEraPhotos(database.db, { sourceDir: config.eraPhotoDir, uploadDir: config.uploadDir }, bots, app.log);
+  const storage = deps.storage ?? storageFor(config);
+  const photos = await seedEraPhotos(database.db, { sourceDir: config.eraPhotoDir, storage }, bots, app.log);
+  // With bucket storage, browsers load media from the bucket's public URL.
+  const mediaOrigins = storage.publicBaseUrl ? [new URL(storage.publicBaseUrl).origin] : [];
 
   const io: ChatServer = new Server(app.server, {
     serveClient: false,
@@ -87,6 +100,7 @@ export async function buildApp(config: Config, deps: AppDeps = {}): Promise<Fast
     ai: { enabled: config.ai.enabled, bots, photos, director: null },
     moderation: null as unknown as Moderator,
     watch: null as unknown as WatchParties,
+    storage,
   };
   ctx.watch = new WatchParties(ctx, deps.videoTitle ?? (config.env === 'test' ? async () => null : youtubeTitle));
   const classifier = config.moderation.ai ? (deps.moderationClassifier ?? claudeClassifier()) : null;
@@ -104,8 +118,8 @@ export async function buildApp(config: Config, deps: AppDeps = {}): Promise<Fast
         // The YouTube IFrame Player API, for watch parties.
         scriptSrc: ["'self'", 'https://www.youtube.com', 'https://s.ytimg.com'],
         styleSrc: ["'self'", "'unsafe-inline'"],
-        imgSrc: ["'self'", 'data:', 'blob:', 'https://i.ytimg.com'],
-        mediaSrc: ["'self'", 'blob:'],
+        imgSrc: ["'self'", 'data:', 'blob:', 'https://i.ytimg.com', ...mediaOrigins],
+        mediaSrc: ["'self'", 'blob:', ...mediaOrigins],
         frameSrc: ['https://www.youtube-nocookie.com'],
         connectSrc: ["'self'"],
         objectSrc: ["'none'"],
@@ -148,19 +162,41 @@ export async function buildApp(config: Config, deps: AppDeps = {}): Promise<Fast
   socialRoutes(app, ctx);
   uploadRoutes(app, ctx);
 
-  // Uploaded media: random file names, detected types only, never sniffed as HTML.
-  fs.mkdirSync(config.uploadDir, { recursive: true });
-  await app.register(fastifyStatic, {
-    root: config.uploadDir,
-    prefix: '/uploads/',
-    index: false,
-    dotfiles: 'deny',
-    immutable: true,
-    maxAge: '365d',
-    setHeaders: (reply) => {
-      reply.header('X-Content-Type-Options', 'nosniff');
-    },
+  // For load balancers and uptime checks: the server is up and the database answers.
+  app.get('/api/health', async (request, reply) => {
+    try {
+      await ctx.db.execute(sql`select 1`);
+      return { ok: true };
+    } catch (error) {
+      request.log.error({ err: error }, 'health check failed');
+      return reply.code(503).send({ ok: false });
+    }
   });
+
+  // Uploaded media: random file names, detected types only, never sniffed as HTML.
+  const publicBase = storage.publicBaseUrl;
+  if (publicBase) {
+    // Files live in a bucket. URLs stay /uploads/<key> (so they survive a change of
+    // storage) and redirect there; browsers may cache the redirect, as keys never change.
+    app.get<{ Params: { key: string } }>('/uploads/:key', (request, reply) => {
+      const { key } = request.params;
+      if (!STORAGE_KEY.test(key)) return reply.code(404).send({ error: 'Not found' });
+      return reply.header('Cache-Control', 'public, max-age=86400').redirect(`${publicBase}/${key}`, 302);
+    });
+  } else {
+    fs.mkdirSync(config.uploadDir, { recursive: true });
+    await app.register(fastifyStatic, {
+      root: config.uploadDir,
+      prefix: '/uploads/',
+      index: false,
+      dotfiles: 'deny',
+      immutable: true,
+      maxAge: '365d',
+      setHeaders: (reply) => {
+        reply.header('X-Content-Type-Options', 'nosniff');
+      },
+    });
+  }
 
   // The built web app (production). In development Vite serves it instead.
   const webRoot = config.webDistDir;

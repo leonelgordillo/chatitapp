@@ -1,6 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import fs from 'node:fs/promises';
-import path from 'node:path';
 import type { Upload } from '@chatit/shared';
 import { fileTypeFromBuffer } from 'file-type';
 import type { AppContext } from '../context';
@@ -56,8 +54,12 @@ export async function storeMedia(
   if (format.kind === 'image') await ctx.moderation.checkImage(owner, buffer);
 
   const storageKey = `${randomUUID()}.${format.ext}`;
-  await fs.mkdir(ctx.config.uploadDir, { recursive: true });
-  await fs.writeFile(path.join(ctx.config.uploadDir, storageKey), buffer, { flag: 'wx' });
+  try {
+    await ctx.storage.put(storageKey, buffer, detected.mime);
+  } catch (error) {
+    ctx.log.error({ err: error, storageKey }, 'could not save an upload');
+    throw new HttpError(503, "We couldn't save that file just now. Try again in a moment.");
+  }
 
   const row = first(
     await ctx.db

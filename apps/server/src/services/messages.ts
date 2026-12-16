@@ -1,5 +1,3 @@
-import fs from 'node:fs/promises';
-import path from 'node:path';
 import {
   extractYouTubeId,
   type ChatMessage,
@@ -179,7 +177,7 @@ async function deleteUploadIfUnused(ctx: AppContext, uploadId: string) {
   const [uses] = await ctx.db.select({ n: count() }).from(messages).where(eq(messages.attachmentId, uploadId));
   if ((uses?.n ?? 0) > 0) return;
   await ctx.db.delete(uploads).where(eq(uploads.id, uploadId));
-  await fs.rm(path.join(ctx.config.uploadDir, upload.storageKey), { force: true });
+  await ctx.storage.remove(upload.storageKey);
 }
 
 /** Authors can delete their own messages; room owners can delete any message in their room. */
