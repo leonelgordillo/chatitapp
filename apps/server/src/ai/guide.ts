@@ -40,6 +40,10 @@ export function roundIntroText(title: string, cast: readonly Bot[], pickedBy?: s
   return `Round: ${topic}. ${namesList(cast)} will talk it over. Listen in, and ask them anything along the way; I'll be back at the end with what happened next.`;
 }
 
+/** The guide's note when Claude can't be reached twice in a row during a round. */
+export const CONNECTION_LOST_TEXT =
+  "We'll have to stop the round here: I've lost touch with the characters for the moment. Try starting it again in a few minutes.";
+
 /** Posted by the guide when a round stops because the AI spending limit was reached. */
 export const OUT_OF_BUDGET_TEXT =
   "We'll have to stop the round here: the characters have used up today's talking time. Come back tomorrow for more.";

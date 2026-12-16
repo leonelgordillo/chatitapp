@@ -12,7 +12,7 @@ import { isCredentialsError, type GenerateResult, type ReplyGenerator } from './
 import { findEra, type Era } from './eras';
 import { findTopic } from './eras/topics';
 import { eraVideoByYoutubeId, findEraVideo } from './eras/videos';
-import { GUIDE_KEY, OUT_OF_BUDGET_TEXT, ROUND_TURNS, roundIntroText } from './guide';
+import { CONNECTION_LOST_TEXT, GUIDE_KEY, OUT_OF_BUDGET_TEXT, ROUND_TURNS, roundIntroText } from './guide';
 import { EraPhotos } from './photos';
 import {
   addresses,
@@ -77,6 +77,8 @@ interface RoundState {
   turns: number;
   /** How often each character has spoken in the round, so everyone gets a say. */
   spoke: Map<string, number>;
+  /** Replies in a row that failed because Claude couldn't be reached. */
+  failures: number;
 }
 
 interface RoomState {
@@ -206,7 +208,7 @@ export class Director {
     // Again: someone may have started one while the budget was being checked.
     if (state.round) throw conflict('A round is already going');
 
-    const round: RoundState = { topic, startedBy: toUserSummary(user), turn: 0, turns: this.options.roundTurns, spoke: new Map() };
+    const round: RoundState = { topic, startedBy: toUserSummary(user), turn: 0, turns: this.options.roundTurns, spoke: new Map(), failures: 0 };
     state.round = round;
     if (state.pending?.kind === 'chatter' || state.pending?.kind === 'lull') state.pending = null;
     this.emitRound(state);
@@ -260,12 +262,12 @@ export class Director {
       : { kind: 'wrap', topic: round.topic };
   }
 
-  /** The guide's note when the spending limit cuts a round short. */
-  private async stopForBudget(state: RoomState) {
+  /** Ends a round early, with a note from the guide saying why. */
+  private async stopRoundWithNote(state: RoomState, note: string) {
     this.endRound(state);
     if (!state.guide) return;
     try {
-      await postMessage(this.ctx, state.guide.user, { kind: 'text', roomId: state.roomId, body: OUT_OF_BUDGET_TEXT });
+      await postMessage(this.ctx, state.guide.user, { kind: 'text', roomId: state.roomId, body: note });
     } catch (error) {
       this.ctx.log.error({ err: error, roomId: state.roomId }, "couldn't post the guide's note");
     }
@@ -484,7 +486,7 @@ export class Director {
     const bot = this.pickBot(state, trigger, messages);
     if (!bot || this.closed) return;
     if (!(await this.withinBudget(state.roomId))) {
-      if (round && state.round === round) await this.stopForBudget(state);
+      if (round && state.round === round) await this.stopRoundWithNote(state, OUT_OF_BUDGET_TEXT);
       return;
     }
     if (this.closed || (round && state.round !== round)) return;
@@ -605,12 +607,17 @@ export class Director {
     // After message:new, so clients swap the streaming bubble for the saved message.
     room.emit('bot:stream:end', { roomId, streamId, messageId });
 
-    // Move the round along: on to the next character, or done after the wrap-up. If Claude
-    // couldn't be reached at all, the round stops rather than failing message after message.
+    // Move the round along: on to the next character, or done after the wrap-up. A reply that
+    // couldn't reach Claude doesn't count as a turn, so the round tries again; after two
+    // failures in a row it stops, and the guide tells the room.
     if (round && state.round === round) {
-      if (trigger.kind === 'wrap' || !result) {
+      if (!result) {
+        round.failures += 1;
+        if (round.failures >= 2) await this.stopRoundWithNote(state, CONNECTION_LOST_TEXT);
+      } else if (trigger.kind === 'wrap') {
         this.endRound(state);
       } else {
+        round.failures = 0;
         round.turn += 1;
         round.spoke.set(bot.key, (round.spoke.get(bot.key) ?? 0) + 1);
         this.emitRound(state);
