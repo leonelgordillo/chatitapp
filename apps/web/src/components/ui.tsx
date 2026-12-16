@@ -137,6 +137,21 @@ export function AiBadge({ className }: { className?: string }) {
   );
 }
 
+/** Marks the present-day guide in lesson rooms: the one voice that knows what happened next. */
+export function GuideBadge({ className }: { className?: string }) {
+  return (
+    <span
+      title="AI history guide from the present day"
+      className={cn(
+        'inline-flex shrink-0 items-center rounded bg-amber-400/15 px-1 py-px text-[10px] leading-none font-semibold tracking-wide text-amber-200 uppercase',
+        className,
+      )}
+    >
+      AI · present day
+    </span>
+  );
+}
+
 export function Badge({ children, className }: { children: ReactNode; className?: string }) {
   return (
     <span className={cn('inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium', className)}>

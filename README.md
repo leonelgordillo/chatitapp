@@ -11,7 +11,8 @@ First built in 2019 on the MEAN stack, rebuilt in 2026 as a TypeScript monorepo:
 - **Watch parties**: watch a YouTube video together, in sync. YouTube rooms open with one; any other room can start one. The room owner controls playback (or lets everyone), anyone can add to the queue, and a shared YouTube link has a "Watch together" button (see [Watch parties](#watch-parties)).
 - **Moderation**: a word filter blocks slurs and masks swearing; Claude checks images before they're posted and reviews messages just after; anyone can report a message; repeat offenders are muted (see [Moderation](#moderation)).
 - **Private rooms**: lock a room with a password; invited friends get in without it.
-- **Era rooms**: hang out in 1927, 1956, 1969, 1977, 1985 or 1996 with AI characters of the time, played by Claude, who sometimes share period photos (see [AI era rooms](#ai-era-rooms)).
+- **Era rooms**: hang out in 1927, 1956, 1969, 1977, 1985 or 1996 with AI characters of the time, played by Claude, who sometimes share period photos and videos (see [AI era rooms](#ai-era-rooms)).
+- **Lesson rooms**: era rooms for learning history. The characters talk a topic over, like the Montgomery bus boycott or the Vietnam draft, then a present-day guide explains what happened next (see [Lesson rooms](#lesson-rooms)).
 - **Friends**: requests, online status, room invites and live notifications.
 - **Profiles**: avatar, password change (signs out other devices), privacy settings.
 
@@ -111,14 +112,36 @@ NODE_ENV=production DATABASE_URL=postgres://… APP_ORIGIN=https://chat.example.
 
 ## AI era rooms
 
-An era room is set in a particular summer of a decade (July 1927, July 1956, late July 1969, 1977, 1985 or 1996) and has two to four AI characters who live there. They're invented types of people from the time, not real people, and they're labelled AI everywhere they appear.
+An era room is set in a particular summer of a decade (July 1927, July 1956, late July 1969, 1977, 1985 or 1996) and has two to four AI characters who live there, picked from the decade's five. They're invented types of people from the time, not real people, and they're labelled AI everywhere they appear. Each decade's cast includes someone living through the hard side of the time: a laundry worker from the Mississippi Delta whose family is in the 1927 flood camps, a domestic worker walking in the Montgomery bus boycott, a draftee just back from Vietnam, a b-boy in the burned-out South Bronx, a laid-off steelworker, and an AIDS hotline volunteer starting the new drug combinations of 1996.
 
 - **When they speak**: a server-side director ([`apps/server/src/ai/director.ts`](apps/server/src/ai/director.ts)) has a character reply when it's @mentioned or addressed by name, when someone asks a question, sometimes when people just chat, and once when the room goes quiet after someone's message. Characters never reply to each other, so they can't talk in a loop. There's one reply per room at a time, with cooldowns and a per-minute cap.
 - **The model**: each reply is a streaming call to `claude-opus-5-5` at low effort, shown in the room as it's written and then saved as an ordinary message.
 - **Staying in period**: each decade has a reference sheet in [`apps/server/src/ai/eras/`](apps/server/src/ai/eras) covering prices, technology, what hasn't been invented yet, the news, culture and slang. The characters keep the period flavor without its bigotry.
 - **Cost**: the rules, the decade sheet and the character sheets are sent first and cached, so later replies in the same era read them at a tenth of the price or less. Expect roughly half a cent to a cent per reply. Every call is recorded in the `ai_usage` table, and the daily budgets above stop the characters when they're reached.
 - **Refusals**: requests opt in to the API's server-side fallback (`fallbacks: "default"`), so if the model declines, the API retries on the model it recommends. If every model declines, the half-written reply disappears and the character stays quiet.
-- **Period photos**: each decade has a few public-domain photos (a 1920s soda fountain, the 1956 drive-in ad, Apollo 11 crowds, the Viking picture of Mars, the Statue of Liberty under scaffolding, the Hubble Deep Field, and more), listed with credits in [`apps/server/src/ai/eras/photos.ts`](apps/server/src/ai/eras/photos.ts). Now and then a character shares one with its message, and never the same one twice in a row in a room. The photos are from Wikimedia Commons, resized, with their metadata stripped.
+- **Period photos**: each decade has 10 to 15 public-domain photos (74 in all), from history (Lindbergh's welcome home, Rosa Parks at the Montgomery courthouse, the March on Washington, the Space Shuttle Enterprise, Mount St. Helens, the Hubble repair) to everyday life (Charleston lessons, a sock hop, a roller rink, a hydrant on a hot day, breakdancers, a bookstore). They're listed with credits in [`apps/server/src/ai/eras/photos.ts`](apps/server/src/ai/eras/photos.ts). Now and then a character shares one with its message, and never one already shared in the room. The photos are from Wikimedia Commons, resized, with their metadata stripped, and none is dated after its room's year.
+- **Period videos**: each decade has 8 to 12 YouTube videos from the time (newsreels, TV news, ads, performances, trailers), listed in [`apps/server/src/ai/eras/videos.ts`](apps/server/src/ai/eras/videos.ts). The upload date doesn't matter; what's on screen is from no later than the room's date. A character can share one as a YouTube message, which the room can play together in a watch party.
+
+## Lesson rooms
+
+A lesson room is an era room for learning what life was really like then, the hard parts as well as the good times. To make one, tick **Lesson room** when you create an era room.
+
+- **Guided rounds**: anyone in the room picks one of the decade's topics (five each, like the 1927 flood, the bus boycott, the Moon landing, the blackout, the mills closing or the Internet) or types in their own. The guide introduces it, the characters talk it over for 12 messages, taking turns, and then the guide wraps up with what happened next and why it mattered. People can jump in at any point, and their questions get answered first. The room's owner, or whoever started the round, can stop it.
+- **The guide**: `@Guide` is a present-day AI guide, and the only voice in the room that knows the future. It welcomes people, introduces and wraps up rounds, and answers questions about the history. The characters never see its messages, so they stay in their own year. The topic notes in [`apps/server/src/ai/eras/topics.ts`](apps/server/src/ai/eras/topics.ts) give the characters what people knew then, and only the guide what happened next. The guide uses medium effort, since facts need more care than chat.
+- **Frank but not graphic**: lesson rooms are for ages 13 and up (sign-up asks everyone to confirm they're 13 or older). The characters talk honestly about segregation, war, poverty and disease as they live them, without slurs or graphic detail, and the guide says what historians conclude and where they still disagree.
+- **Cost**: a round is 13 calls, the 12 character messages and the guide's wrap-up (its welcome and introductions are fixed text), so roughly 10 to 20 cents, and questions cost about as much as any other reply. That's five or more rounds a day under the default room budget (`AI_ROOM_DAILY_BUDGET_USD`, $1); for a class, raise it and `AI_DAILY_BUDGET_USD`. If the budget runs out mid-round, the guide says so and the round stops. A round also stops when everyone leaves.
+
+### Setting up Claude credentials
+
+On your own machine, the easiest way is to sign in with the Anthropic CLI, which opens the Claude Console in your browser:
+
+1. Install `ant` (see the [CLI quickstart](https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart)).
+2. Run `ant auth login` in a terminal.
+3. Set `AI_ENABLED=true` in `apps/server/.env`, since there's no key variable for the server to see.
+
+Or create an API key at [platform.claude.com/keys/api-keys](https://platform.claude.com/keys/api-keys) and put `ANTHROPIC_API_KEY=…` in `apps/server/.env` (it's git-ignored).
+
+On Render, add `ANTHROPIC_API_KEY` as a secret environment variable. Use an API key there, never the `ant` sign-in token.
 
 ## Moderation
 
@@ -139,21 +162,9 @@ The server keeps each room's player state (video, playing or paused, position at
 - When the last person leaves, the video pauses where it was.
 - State lives in server memory, so a restart resets watch parties (YouTube rooms come back with their video cued up).
 
-### Setting up Claude credentials
-
-On your own machine, the easiest way is to sign in with the Anthropic CLI, which opens the Claude Console in your browser:
-
-1. Install `ant` (see the [CLI quickstart](https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart)).
-2. Run `ant auth login` in a terminal.
-3. Set `AI_ENABLED=true` in `apps/server/.env`, since there's no key variable for the server to see.
-
-Or create an API key at [platform.claude.com/keys/api-keys](https://platform.claude.com/keys/api-keys) and put `ANTHROPIC_API_KEY=…` in `apps/server/.env` (it's git-ignored).
-
-On Render, add `ANTHROPIC_API_KEY` as a secret environment variable. Use an API key there, never the `ant` sign-in token.
-
 ## How it works
 
-- **Auth**: username and password, hashed with Argon2id. Sign-in creates a random session token; the browser holds it in an `HttpOnly`, `SameSite=Lax` cookie and the database stores only its SHA-256 hash. No tokens are exposed to JavaScript.
+- **Auth**: username and password, hashed with Argon2id. Sign-up asks people to confirm they're 13 or older. Sign-in creates a random session token; the browser holds it in an `HttpOnly`, `SameSite=Lax` cookie and the database stores only its SHA-256 hash. No tokens are exposed to JavaScript.
 - **Cross-site requests are refused**: state-changing requests and WebSocket connections whose `Origin` is another site (not `APP_ORIGIN` or the server itself) are rejected.
 - **Private rooms are enforced by the server**: history, posting and socket joins all check membership or the password.
 - **Messages** are validated with the shared zod schemas. The author always comes from the session, never from the payload.

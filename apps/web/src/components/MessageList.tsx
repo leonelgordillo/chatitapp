@@ -4,7 +4,7 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { cn, formatDay, formatTime } from '../lib/format';
 import { MessageBody } from './Media';
-import { AiBadge, Avatar, EmptyState } from './ui';
+import { AiBadge, Avatar, EmptyState, GuideBadge } from './ui';
 
 const GROUP_WINDOW_MS = 5 * 60 * 1000;
 const NEAR_BOTTOM_PX = 120;
@@ -35,6 +35,8 @@ interface MessageListProps {
   onReport?: (message: ChatMessage) => void;
   /** Plays a shared YouTube video in the room's watch party. */
   onWatchVideo?: (videoId: string) => void;
+  /** Lesson rooms: the present-day guide's account, whose messages are marked as such. */
+  guideId?: string;
 }
 
 export function MessageList({
@@ -49,6 +51,7 @@ export function MessageList({
   onDelete,
   onReport,
   onWatchVideo,
+  guideId,
 }: MessageListProps) {
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
@@ -154,12 +157,13 @@ export function MessageList({
                     onDelete={onDelete}
                     onReport={onReport}
                     onWatchVideo={onWatchVideo}
+                    isGuide={!!guideId && message.author?.id === guideId}
                   />
                 </Fragment>
               );
             })}
             {streams.map((stream) => (
-              <StreamingRow key={stream.streamId} stream={stream} />
+              <StreamingRow key={stream.streamId} stream={stream} isGuide={!!guideId && stream.bot.id === guideId} />
             ))}
           </ol>
         </div>
@@ -189,9 +193,10 @@ interface MessageRowProps {
   onDelete?: (message: ChatMessage) => Promise<void>;
   onReport?: (message: ChatMessage) => void;
   onWatchVideo?: (videoId: string) => void;
+  isGuide?: boolean;
 }
 
-function MessageRow({ message, groupStart, canDelete, canReport, onDelete, onReport, onWatchVideo }: MessageRowProps) {
+function MessageRow({ message, groupStart, canDelete, canReport, onDelete, onReport, onWatchVideo, isGuide }: MessageRowProps) {
   const author = message.author;
   const time = formatTime(message.createdAt);
   const [confirming, setConfirming] = useState(false);
@@ -216,7 +221,11 @@ function MessageRow({ message, groupStart, canDelete, canReport, onDelete, onRep
     // tabIndex -1: on touch screens, which have no hover, tapping a message focuses it and shows its tools.
     <li
       tabIndex={-1}
-      className={cn('group relative flex gap-3 rounded-lg px-2 py-0.5 outline-none hover:bg-ink-900/70', groupStart && 'mt-3 pt-1')}
+      className={cn(
+        'group relative flex gap-3 rounded-lg px-2 py-0.5 outline-none hover:bg-ink-900/70',
+        groupStart && 'mt-3 pt-1',
+        isGuide && 'bg-amber-400/[0.04]',
+      )}
     >
       {(canDelete || canReport) && !confirming && (
         // Faded out rather than hidden, so keyboard users can still tab to the buttons.
@@ -271,7 +280,7 @@ function MessageRow({ message, groupStart, canDelete, canReport, onDelete, onRep
                 <Link to={`/u/${author.username}`} className="text-sm font-semibold text-zinc-100 hover:underline">
                   {author.username}
                 </Link>
-                {author.isBot && <AiBadge />}
+                {isGuide ? <GuideBadge /> : author.isBot && <AiBadge />}
               </>
             ) : (
               <span className="text-sm font-semibold text-zinc-500">Deleted user</span>
@@ -307,17 +316,21 @@ function MessageRow({ message, groupStart, canDelete, canReport, onDelete, onRep
 }
 
 /** A character's reply as it's being written; replaced by the saved message when it's done. */
-function StreamingRow({ stream }: { stream: BotStream }) {
+function StreamingRow({ stream, isGuide }: { stream: BotStream; isGuide: boolean }) {
   const { bot, text } = stream;
   return (
-    <li className="mt-3 flex gap-3 rounded-lg px-2 py-0.5 pt-1" aria-live="polite" aria-busy="true">
+    <li
+      className={cn('mt-3 flex gap-3 rounded-lg px-2 py-0.5 pt-1', isGuide && 'bg-amber-400/[0.04]')}
+      aria-live="polite"
+      aria-busy="true"
+    >
       <div className="w-9 shrink-0">
         <Avatar user={bot} size="md" className="size-9" />
       </div>
       <div className="min-w-0 flex-1">
         <div className="flex items-baseline gap-2">
           <span className="text-sm font-semibold text-zinc-100">{bot.username}</span>
-          <AiBadge />
+          {isGuide ? <GuideBadge /> : <AiBadge />}
         </div>
         <div className="text-[15px] leading-relaxed whitespace-pre-wrap text-zinc-200">
           {text ? (

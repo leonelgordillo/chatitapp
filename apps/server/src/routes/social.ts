@@ -14,7 +14,8 @@ import {
   sendFriendRequest,
 } from '../services/friends';
 import { deleteNotifications, listNotifications, markNotificationsRead } from '../services/notifications';
-import { toCharacterProfile } from '../ai/bots';
+import { guideProfile, toCharacterProfile } from '../ai/bots';
+import { GUIDE_KEY } from '../ai/guide';
 import { listRooms } from '../services/rooms';
 import { findUserByUsername } from '../services/users';
 
@@ -79,6 +80,9 @@ export function socialRoutes(app: FastifyInstance, ctx: AppContext) {
     if (!user) throw notFound('User not found');
 
     const summary = { ...toUserSummary(user), createdAt: user.createdAt.toISOString() };
+    if (user.botKey === GUIDE_KEY) {
+      return { user: summary, rooms: await listRooms(ctx, me.id, { lesson: true }), isFriend: false, character: guideProfile() };
+    }
     if (user.botKey !== null) {
       const bot = ctx.ai.bots.get(user.botKey);
       return {

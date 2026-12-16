@@ -17,7 +17,7 @@ describe('registration', () => {
     const res = await app.inject({
       method: 'POST',
       url: '/api/auth/register',
-      payload: { username, email: `${username}@example.com`, password: 'password123' },
+      payload: { username, email: `${username}@example.com`, password: 'password123', confirmAge: true },
     });
     expect(res.statusCode).toBe(201);
     expect(res.json().user.username).toBe(username);
@@ -34,7 +34,7 @@ describe('registration', () => {
     const res = await app.inject({
       method: 'POST',
       url: '/api/auth/register',
-      payload: { username: uniqueName('hash'), email: `${uniqueName('h')}@example.com`, password: 'password123' },
+      payload: { username: uniqueName('hash'), email: `${uniqueName('h')}@example.com`, password: 'password123', confirmAge: true },
     });
     expect(res.body).not.toMatch(/password|argon2/i);
   });
@@ -45,7 +45,7 @@ describe('registration', () => {
     const res = await app.inject({
       method: 'POST',
       url: '/api/auth/register',
-      payload: { username: username.toUpperCase(), email: `${uniqueName('other')}@example.com`, password: 'password123' },
+      payload: { username: username.toUpperCase(), email: `${uniqueName('other')}@example.com`, password: 'password123', confirmAge: true },
     });
     expect(res.statusCode).toBe(409);
   });
@@ -58,6 +58,16 @@ describe('registration', () => {
     });
     expect(res.statusCode).toBe(400);
     expect(res.json().error).toMatch(/username/i);
+  });
+
+  it('asks people to confirm they are 13 or older', async () => {
+    const username = uniqueName('Kid');
+    const payload = { username, email: `${username}@example.com`, password: 'password123' };
+    for (const confirmAge of [undefined, false]) {
+      const res = await app.inject({ method: 'POST', url: '/api/auth/register', payload: { ...payload, confirmAge } });
+      expect(res.statusCode).toBe(400);
+      expect(res.json().error).toBe('You must be 13 or older to use Chat It');
+    }
   });
 
   it('returns 400 rather than crashing when fields are missing', async () => {

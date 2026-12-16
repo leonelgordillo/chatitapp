@@ -8,7 +8,7 @@ import {
   type RoomSummary,
 } from '@chatit/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { CirclePlay, Hash, Hourglass, Lock } from 'lucide-react';
+import { CirclePlay, GraduationCap, Hash, Hourglass, Lock } from 'lucide-react';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 import { YouTubeEmbed } from '../components/Media';
@@ -57,6 +57,7 @@ export function CreateRoomPage() {
   const [password, setPassword] = useState('');
   const [eraId, setEraId] = useState('');
   const [cast, setCast] = useState<string[]>([]);
+  const [lesson, setLesson] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const eras = useEras();
   const aiEnabled = eras.data?.enabled ?? false;
@@ -85,7 +86,7 @@ export function CreateRoomPage() {
       topic,
       kind,
       ...(kind === 'youtube' ? { youtubeUrl } : {}),
-      ...(kind === 'era' ? { eraId, cast } : {}),
+      ...(kind === 'era' ? { eraId, cast, lesson } : {}),
       ...(isPrivate ? { password } : {}),
     });
     if (!parsed.success) return setErrors(issuesByField(parsed.error.issues));
@@ -217,6 +218,27 @@ export function CreateRoomPage() {
                   you @mention them, ask a question, or the room goes quiet.
                 </p>
               </fieldset>
+            )}
+
+            {era && (
+              <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-ink-700 p-4">
+                <input
+                  type="checkbox"
+                  checked={lesson}
+                  onChange={(e) => setLesson(e.target.checked)}
+                  className="mt-1 size-4 accent-amber-400"
+                />
+                <span>
+                  <span className="flex items-center gap-1.5 text-sm font-semibold">
+                    <GraduationCap className="size-4 text-amber-300" aria-hidden /> Lesson room
+                  </span>
+                  <span className="block text-xs text-zinc-400">
+                    Pick a topic, like one of the big events of {era.year}, and the characters talk it over in a guided round. Then a
+                    present-day guide explains what happened next and answers your questions. Honest about the hard parts of history;
+                    for ages 13 and up.
+                  </span>
+                </span>
+              </label>
             )}
           </div>
         )}

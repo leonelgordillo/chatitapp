@@ -22,6 +22,13 @@
       "when": 1797308683060,
       "tag": "0002_moderation_photos",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797365787780,
+      "tag": "0003_lesson_rooms",
+      "breakpoints": true
     }
   ]
 }

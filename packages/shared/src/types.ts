@@ -32,6 +32,35 @@ export interface RoomEra {
   /** The year the room is set in, e.g. 1985. */
   year: number;
   cast: BotCharacter[];
+  /** Set for lesson rooms. */
+  lesson: RoomLesson | null;
+}
+
+/** A topic a lesson room's round can be about. */
+export interface LessonTopicOption {
+  id: string;
+  title: string;
+}
+
+/** A guided round under way: the characters talk a topic over, then the guide wraps up. */
+export interface LessonRound {
+  /** Null for a topic someone typed in. */
+  topicId: string | null;
+  title: string;
+  startedBy: UserSummary;
+  /** Character messages so far, out of `turns`. */
+  turn: number;
+  turns: number;
+}
+
+/**
+ * Lesson rooms: the characters talk through the events of their time in guided
+ * rounds, and a present-day guide explains what happened next.
+ */
+export interface RoomLesson {
+  guide: BotCharacter;
+  topics: LessonTopicOption[];
+  round: LessonRound | null;
 }
 
 /** A character that can be cast in a new era room. */
@@ -141,7 +170,8 @@ export interface CharacterProfile {
   name: string;
   tagline: string;
   bio: string;
-  era: { id: string; label: string; year: number };
+  /** Null for the present-day guide, who belongs to no era. */
+  era: { id: string; label: string; year: number } | null;
 }
 
 export interface PublicProfile {
