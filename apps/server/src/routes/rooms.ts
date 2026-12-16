@@ -4,13 +4,14 @@ import {
   messagePageSchema,
   roomIdSchema,
   sendMessageSchema,
+  startRoundSchema,
   usernameInputSchema,
 } from '@chatit/shared';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { requireUser } from '../auth/hooks';
 import type { AppContext } from '../context';
-import { forbidden, notFound, parse } from '../lib/errors';
+import { badRequest, forbidden, notFound, parse } from '../lib/errors';
 import { listMessages, postMessage } from '../services/messages';
 import { createRoom, findRoomAccess, inviteToRoom, joinRoom, listRooms, toRoomSummary } from '../services/rooms';
 
@@ -75,4 +76,30 @@ export function roomRoutes(app: FastifyInstance, ctx: AppContext) {
     await inviteToRoom(ctx, me, roomIdFrom(request.params), username);
     return reply.code(204).send();
   });
+
+  /** Lesson rooms: starts a guided round on one of the era's topics, or one typed in. */
+  app.post('/api/rooms/:id/round', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (request, reply) => {
+    const me = requireUser(request);
+    const roomId = roomIdFrom(request.params);
+    const input = parse(startRoundSchema, request.body);
+    await lessonRoomAccess(roomId, me.id);
+    if (!ctx.ai.director) throw badRequest("AI characters aren't switched on for this server");
+    return reply.code(201).send({ round: await ctx.ai.director.startRound(roomId, me, input) });
+  });
+
+  /** Stops the round under way, for the room's owner or whoever started it. */
+  app.delete('/api/rooms/:id/round', async (request, reply) => {
+    const me = requireUser(request);
+    const roomId = roomIdFrom(request.params);
+    await lessonRoomAccess(roomId, me.id);
+    ctx.ai.director?.stopRound(roomId, me);
+    return reply.code(204).send();
+  });
+
+  async function lessonRoomAccess(roomId: string, userId: string) {
+    const access = await findRoomAccess(ctx.db, roomId, userId);
+    if (!access) throw notFound('Room not found');
+    if (!access.hasAccess) throw forbidden('This room is password-protected');
+    if (access.room.kind !== 'era' || !access.room.lesson) throw badRequest("This isn't a lesson room");
+  }
 }

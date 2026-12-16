@@ -122,7 +122,7 @@ describe('word filter', () => {
     const res = await app.inject({
       method: 'POST',
       url: '/api/auth/register',
-      payload: { username: `the${SLUR}`, email: `${uniqueName('x')}@example.com`, password: 'password123' },
+      payload: { username: `the${SLUR}`, email: `${uniqueName('x')}@example.com`, password: 'password123', confirmAge: true },
     });
     expect(res.statusCode).toBe(400);
     expect(res.json().error).toBe("That username isn't allowed");

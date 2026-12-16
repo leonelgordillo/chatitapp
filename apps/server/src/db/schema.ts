@@ -64,6 +64,8 @@ export const rooms = pgTable(
     /** Era rooms: the decade (e.g. "1980s") and the keys of the AI characters in the room. */
     eraId: text('era_id'),
     eraCast: text('era_cast').array(),
+    /** Era rooms only: guided rounds on the era's history, with a present-day guide. */
+    lesson: boolean('lesson').notNull().default(false),
     ownerId: uuid('owner_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),

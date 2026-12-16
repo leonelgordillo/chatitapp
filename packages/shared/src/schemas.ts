@@ -19,6 +19,8 @@ export const registerSchema = z.object({
   username: usernameSchema,
   email: z.email('Enter a valid email address').max(254),
   password: passwordSchema,
+  /** Chat It is for people 13 and older. */
+  confirmAge: z.literal(true, 'You must be 13 or older to use Chat It'),
 });
 export type RegisterInput = z.infer<typeof registerSchema>;
 
@@ -53,6 +55,8 @@ export const createRoomSchema = z
     youtubeUrl: z.string().trim().max(500).optional(),
     /** Era rooms: which decade, and which of its characters (by id) are in the room. */
     eraId: z.string().max(20).optional(),
+    /** Era rooms: a lesson room, with guided rounds and a present-day guide. */
+    lesson: z.boolean().optional(),
     cast: z
       .array(z.string().max(40))
       .max(ERA_CAST_MAX, `Pick at most ${ERA_CAST_MAX} characters`)
@@ -74,6 +78,22 @@ export const createRoomSchema = z
     path: ['cast'],
   });
 export type CreateRoomInput = z.infer<typeof createRoomSchema>;
+
+export const LESSON_TOPIC_MAX_LENGTH = 80;
+
+/** Starts a guided round in a lesson room: one of the era's topics, or one typed in. */
+export const startRoundSchema = z
+  .object({
+    topicId: z.string().max(40).optional(),
+    topic: z
+      .string()
+      .trim()
+      .min(1, 'Type a topic')
+      .max(LESSON_TOPIC_MAX_LENGTH, `Keep the topic under ${LESSON_TOPIC_MAX_LENGTH} characters`)
+      .optional(),
+  })
+  .refine((round) => (round.topicId === undefined) !== (round.topic === undefined), 'Pick a topic');
+export type StartRoundInput = z.infer<typeof startRoundSchema>;
 
 export const joinRoomSchema = z.object({
   password: z.string().max(72).optional(),

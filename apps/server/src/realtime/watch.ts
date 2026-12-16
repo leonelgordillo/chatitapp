@@ -211,7 +211,6 @@ export class WatchParties {
       .where(eq(rooms.id, roomId))
       .limit(1);
     if (!room) throw notFound('Room not found');
-    if (room.kind === 'era') throw badRequest("Era rooms don't have watch parties");
     // Check again: another call may have created it while we were reading the room.
     const raced = this.parties.get(roomId);
     if (raced) return raced;

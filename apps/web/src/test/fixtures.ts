@@ -62,12 +62,42 @@ export const mallRoom: RoomSummary = {
   topic: 'Mall hangout',
   kind: 'era',
   youtubeId: null,
-  era: { id: '1980s', label: 'The Eighties', year: 1985, cast: [roxy, chad] },
+  era: { id: '1980s', label: 'The Eighties', year: 1985, cast: [roxy, chad], lesson: null },
   isPrivate: false,
   owner: alice,
   createdAt: '2026-12-03T20:00:00.000Z',
   online: 1,
   hasAccess: true,
+};
+
+/** Lesson rooms' present-day guide. */
+export const guide: BotCharacter = {
+  id: 'u-guide',
+  username: 'Guide',
+  avatarUrl: null,
+  isBot: true,
+  name: 'Guide',
+  tagline: 'Present-day history guide',
+};
+
+export const lessonRoom: RoomSummary = {
+  ...mallRoom,
+  id: 'RoomDDDDDD',
+  topic: 'History class',
+  era: {
+    id: '1980s',
+    label: 'The Eighties',
+    year: 1985,
+    cast: [roxy, chad],
+    lesson: {
+      guide,
+      topics: [
+        { id: 'steel', title: 'Steel towns' },
+        { id: 'aids', title: 'AIDS' },
+      ],
+      round: null,
+    },
+  },
 };
 
 export const eras: ErasResponse = {

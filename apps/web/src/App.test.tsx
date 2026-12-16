@@ -1,4 +1,4 @@
-import type { ChatMessage, RoomSummary, WatchState } from '@chatit/shared';
+import type { ChatMessage, LessonRound, RoomSummary, UserSummary, WatchState } from '@chatit/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -10,7 +10,7 @@ import { meKey } from './hooks/auth';
 import { RealtimeProvider } from './hooks/realtime';
 import { setUnauthorizedHandler } from './lib/api';
 import type { PlayerEvents, VideoPlayer } from './lib/watch';
-import { alice, eras, FakeSocket, lockedRoom, lofiRoom, mallRoom, me, message, mockApi, roxy } from './test/fixtures';
+import { alice, eras, FakeSocket, guide, lessonRoom, lockedRoom, lofiRoom, mallRoom, me, message, mockApi, roxy } from './test/fixtures';
 
 const sockets = vi.hoisted(() => ({ current: null as unknown }));
 vi.mock('./lib/socket', () => ({ getSocket: () => sockets.current }));
@@ -122,6 +122,34 @@ describe('routing and auth', () => {
 
     const login = api.mock.calls.find(([url]) => url === '/api/auth/login');
     expect(JSON.parse(String(login?.[1]?.body))).toEqual({ username: 'leo', password: 'correct-horse-1' });
+  });
+
+  it('asks people to confirm they are 13 or older', async () => {
+    const api = mockApi({
+      ...signedOut,
+      ...signedIn,
+      'GET /api/auth/me': signedOut['GET /api/auth/me'],
+      'POST /api/auth/register': () => [201, { user: me }],
+    });
+    renderApp('/register');
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText('Username'), 'leo');
+    await user.type(screen.getByLabelText('Email'), 'leo@example.test');
+    await user.type(screen.getByLabelText('Password'), 'correct-horse-1');
+    await user.click(screen.getByRole('button', { name: 'Create account' }));
+    expect(screen.getByText('You must be 13 or older to use Chat It')).toBeTruthy();
+    expect(api).not.toHaveBeenCalledWith('/api/auth/register', expect.anything());
+
+    await user.click(screen.getByRole('checkbox', { name: "I'm 13 or older" }));
+    await user.click(screen.getByRole('button', { name: 'Create account' }));
+    await waitFor(() => expect(api.mock.calls.some(([url]) => url === '/api/auth/register')).toBe(true));
+    const register = api.mock.calls.find(([url]) => url === '/api/auth/register');
+    expect(JSON.parse(String(register?.[1]?.body))).toEqual({
+      username: 'leo',
+      email: 'leo@example.test',
+      password: 'correct-horse-1',
+      confirmAge: true,
+    });
   });
 
   it('sends people to sign in when their session expires mid-use', async () => {
@@ -310,6 +338,7 @@ describe('creating an era room', () => {
     expect(screen.getByText('Pick at least 2 characters')).toBeTruthy();
 
     await user.click(screen.getByRole('checkbox', { name: /Rusty/ }));
+    await user.click(screen.getByRole('checkbox', { name: /Lesson room/ }));
     await user.click(screen.getByRole('button', { name: 'Create room' }));
     await waitFor(() => expect(api.mock.calls.some(([url, init]) => url === '/api/rooms' && init?.method === 'POST')).toBe(true));
     const post = api.mock.calls.find(([url, init]) => url === '/api/rooms' && init?.method === 'POST');
@@ -318,7 +347,100 @@ describe('creating an era room', () => {
       kind: 'era',
       eraId: '1950s',
       cast: ['dottie', 'rusty'],
+      lesson: true,
     });
+  });
+});
+
+describe('a lesson room', () => {
+  const round = (turn: number, startedBy: UserSummary = me): LessonRound => ({
+    topicId: 'steel',
+    title: 'Steel towns',
+    startedBy,
+    turn,
+    turns: 12,
+  });
+  const roundUrl = `/api/rooms/${lessonRoom.id}/round`;
+
+  function openLesson(extra: Record<string, (init?: RequestInit) => [number, unknown?]> = {}) {
+    const api = mockApi({
+      ...signedIn,
+      [`GET /api/rooms/${lessonRoom.id}`]: () => [200, { room: lessonRoom }],
+      [`GET /api/rooms/${lessonRoom.id}/messages`]: () => [
+        200,
+        {
+          messages: [message({ id: 700, roomId: lessonRoom.id, author: guide, body: 'Welcome to a lesson room set in late July 1985.' })],
+          hasMore: false,
+        },
+      ],
+      ...extra,
+    });
+    socket.ack.mockImplementation(async (event: string) =>
+      event === 'room:join' ? { ok: true, users: [me] } : { ok: false, error: 'unexpected' },
+    );
+    renderApp(`/r/${lessonRoom.id}`);
+    return api;
+  }
+
+  it('marks the guide, and starts, follows and stops a round', async () => {
+    const api = openLesson({
+      [`POST ${roundUrl}`]: () => [201, { round: round(0) }],
+      [`DELETE ${roundUrl}`]: () => [204],
+    });
+    expect(await screen.findByText(/The Eighties, 1985 · Lesson/)).toBeTruthy();
+    // The guide's messages are marked as coming from the present day, and the guide is listed with the characters.
+    const welcome = await screen.findByText(/Welcome to a lesson room/);
+    expect(within(welcome.closest('li')!).getByText('AI · present day')).toBeTruthy();
+    const people = screen.getAllByRole('complementary', { name: 'People here' })[0]!;
+    expect(within(people).getByText('Characters · 3')).toBeTruthy();
+    expect(within(people).getByText('Guide')).toBeTruthy();
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Steel towns' }));
+    const post = api.mock.calls.find(([url, init]) => url === roundUrl && init?.method === 'POST');
+    expect(JSON.parse(String(post?.[1]?.body))).toEqual({ topicId: 'steel' });
+    expect((await screen.findByLabelText('0 of 12 messages')).textContent).toBe('0/12');
+    expect(screen.queryByRole('button', { name: 'Steel towns' })).toBeNull();
+
+    act(() => socket.fire('lesson:round', { roomId: lessonRoom.id, round: round(5) }));
+    expect(screen.getByLabelText('5 of 12 messages').textContent).toBe('5/12');
+    act(() => socket.fire('lesson:round', { roomId: lessonRoom.id, round: round(12) }));
+    expect(screen.getByLabelText('12 of 12 messages').textContent).toBe('wrapping up');
+    // Rounds in other rooms are ignored.
+    act(() => socket.fire('lesson:round', { roomId: 'OtherRoom1', round: null }));
+    expect(screen.getByLabelText('12 of 12 messages')).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: 'Stop' }));
+    expect(api.mock.calls.some(([url, init]) => url === roundUrl && init?.method === 'DELETE')).toBe(true);
+    expect(await screen.findByRole('button', { name: 'Steel towns' })).toBeTruthy();
+  });
+
+  it('starts a round on a topic of your own, and says why one could not start', async () => {
+    let posts = 0;
+    const api = openLesson({
+      [`POST ${roundUrl}`]: () =>
+        ++posts === 1
+          ? [409, { error: 'A round is already going' }]
+          : [201, { round: { ...round(0), topicId: null, title: 'the jukebox' } }],
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Steel towns' }));
+    expect(await screen.findByText('A round is already going')).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: 'Your own topic' }));
+    await user.type(screen.getByRole('textbox', { name: 'Round topic' }), 'the jukebox');
+    await user.click(screen.getByRole('button', { name: 'Start' }));
+    const sent = api.mock.calls.filter(([url, init]) => url === roundUrl && init?.method === 'POST');
+    expect(JSON.parse(String(sent.at(-1)?.[1]?.body))).toEqual({ topic: 'the jukebox' });
+    expect(await screen.findByLabelText('0 of 12 messages')).toBeTruthy();
+    expect(screen.getByText('the jukebox')).toBeTruthy();
+  });
+
+  it("doesn't offer to stop a round someone else started in their room", async () => {
+    const running = { ...lessonRoom, era: { ...lessonRoom.era!, lesson: { ...lessonRoom.era!.lesson!, round: round(3, alice) } } };
+    openLesson({ [`GET /api/rooms/${lessonRoom.id}`]: () => [200, { room: running }] });
+    expect((await screen.findByLabelText('3 of 12 messages')).textContent).toBe('3/12');
+    expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
   });
 });
 

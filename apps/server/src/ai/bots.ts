@@ -1,4 +1,4 @@
-import type { BotCharacter, CharacterProfile, RoomEra } from '@chatit/shared';
+import type { BotCharacter, CharacterProfile, LessonRound, RoomEra } from '@chatit/shared';
 import { eq, isNotNull } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
 import type { SessionUser } from '../auth/sessions';
@@ -6,6 +6,8 @@ import type { Db } from '../db/client';
 import { users, type UserRow } from '../db/schema';
 import { toUserSummary } from '../lib/dto';
 import { ERAS, findEra, personaKey, type Era, type Persona } from './eras';
+import { ERA_TOPICS } from './eras/topics';
+import { GUIDE, GUIDE_KEY } from './guide';
 
 /** Not an Argon2 hash, so no password ever verifies against it. Login also refuses characters outright. */
 const NO_PASSWORD = '!ai-character';
@@ -18,18 +20,23 @@ export interface Bot {
   user: SessionUser;
 }
 
-/** The AI characters' accounts, loaded once at startup. */
+/** The AI characters' accounts, and the lesson rooms' guide, loaded once at startup. */
 export class BotRegistry {
   private readonly byKey = new Map<string, Bot>();
   private readonly byUserId = new Map<string, Bot>();
 
-  constructor(bots: Bot[]) {
+  constructor(
+    bots: Bot[],
+    /** The present-day guide's account, or null if it couldn't be created. */
+    readonly guideUser: SessionUser | null = null,
+  ) {
     for (const bot of bots) {
       this.byKey.set(bot.key, bot);
       this.byUserId.set(bot.user.id, bot);
     }
   }
 
+  /** A character, by key. */
   get(key: string): Bot | undefined {
     return this.byKey.get(key);
   }
@@ -37,20 +44,43 @@ export class BotRegistry {
   byId(userId: string): Bot | undefined {
     return this.byUserId.get(userId);
   }
+
+  /** The guide, in a lesson room of this era. */
+  guide(era: Era): Bot | null {
+    return this.guideUser ? { key: GUIDE_KEY, era, persona: GUIDE, user: this.guideUser } : null;
+  }
 }
 
 export function toBotCharacter(bot: Bot): BotCharacter {
   return { ...toUserSummary(bot.user), name: bot.persona.name, tagline: bot.persona.tagline };
 }
 
-export function toRoomEra(bots: BotRegistry, eraId: string, castKeys: readonly string[]): RoomEra | null {
+export function toRoomEra(
+  bots: BotRegistry,
+  eraId: string,
+  castKeys: readonly string[],
+  lesson: { round: LessonRound | null } | null = null,
+): RoomEra | null {
   const era = findEra(eraId);
   if (!era) return null;
   const cast = castKeys.flatMap((key) => {
     const bot = bots.get(key);
     return bot ? [toBotCharacter(bot)] : [];
   });
-  return { id: era.id, label: era.label, year: era.year, cast };
+  const guide = lesson && bots.guide(era);
+  return {
+    id: era.id,
+    label: era.label,
+    year: era.year,
+    cast,
+    lesson: guide
+      ? {
+          guide: toBotCharacter(guide),
+          topics: (ERA_TOPICS[era.id] ?? []).map(({ id, title }) => ({ id, title })),
+          round: lesson.round,
+        }
+      : null,
+  };
 }
 
 export function toCharacterProfile(bot: Bot): CharacterProfile {
@@ -58,14 +88,19 @@ export function toCharacterProfile(bot: Bot): CharacterProfile {
     name: bot.persona.name,
     tagline: bot.persona.tagline,
     bio: bot.persona.bio,
-    era: { id: bot.era.id, label: bot.era.label, year: bot.era.year },
+    era: bot.key === GUIDE_KEY ? null : { id: bot.era.id, label: bot.era.label, year: bot.era.year },
   };
+}
+
+/** The guide's profile: it belongs to no era. */
+export function guideProfile(): CharacterProfile {
+  return { name: GUIDE.name, tagline: GUIDE.tagline, bio: GUIDE.bio, era: null };
 }
 
 const withoutPassword = ({ passwordHash: _omit, ...user }: UserRow): SessionUser => user;
 
 /**
- * Makes sure every character has a user account, creating the missing ones.
+ * Makes sure every character, and the guide, has a user account, creating the missing ones.
  * Safe to run on every start, and from several processes at once.
  */
 export async function seedBots(db: Db, log?: FastifyBaseLogger): Promise<BotRegistry> {
@@ -84,7 +119,9 @@ export async function seedBots(db: Db, log?: FastifyBaseLogger): Promise<BotRegi
       bots.push({ key, era, persona, user: withoutPassword(row) });
     }
   }
-  return new BotRegistry(bots);
+  const guide = rowsByKey.get(GUIDE_KEY) ?? (await createBotUser(db, GUIDE_KEY, GUIDE));
+  if (!guide) log?.error('could not create an account for the lesson rooms\' guide');
+  return new BotRegistry(bots, guide ? withoutPassword(guide) : null);
 }
 
 async function createBotUser(db: Db, key: string, persona: Persona): Promise<UserRow | null> {

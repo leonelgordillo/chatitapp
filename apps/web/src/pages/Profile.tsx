@@ -1,6 +1,17 @@
 import { changePasswordSchema, type Me, type PublicProfile } from '@chatit/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Camera, Check, Hourglass, KeyRound, LoaderCircle, Lock, ShieldCheck, UserMinus, UserPlus } from 'lucide-react';
+import {
+  Camera,
+  Check,
+  GraduationCap,
+  Hourglass,
+  KeyRound,
+  LoaderCircle,
+  Lock,
+  ShieldCheck,
+  UserMinus,
+  UserPlus,
+} from 'lucide-react';
 import { useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router';
 import { RoomCard } from '../components/RoomCard';
@@ -60,18 +71,34 @@ export function ProfilePage() {
       {character && (
         <section className="rounded-2xl border border-ink-700 bg-ink-900/60 p-5">
           <p className="flex items-center gap-1.5 text-sm font-medium text-amber-300">
-            <Hourglass className="size-4" aria-hidden /> {character.era.label}, {character.era.year}
+            {character.era ? (
+              <>
+                <Hourglass className="size-4" aria-hidden /> {character.era.label}, {character.era.year}
+              </>
+            ) : (
+              <>
+                <GraduationCap className="size-4" aria-hidden /> Lesson rooms, in the present day
+              </>
+            )}
           </p>
           <p className="mt-2 text-zinc-200">{character.bio}</p>
           <p className="mt-3 text-xs text-zinc-500">
-            {character.name} is an AI character played by Claude: an invented person of their time, not a real one.
+            {character.era
+              ? `${character.name} is an AI character played by Claude: an invented person of their time, not a real one.`
+              : `The ${character.name} is played by Claude, and it can make mistakes: check what matters.`}
           </p>
         </section>
       )}
 
       <section>
         <h2 className="mb-4 text-lg font-semibold">
-          {isSelf ? 'Your rooms' : character ? `Rooms ${character.name} hangs out in` : 'Rooms'}
+          {isSelf
+            ? 'Your rooms'
+            : character
+              ? character.era
+                ? `Rooms ${character.name} hangs out in`
+                : 'Lesson rooms'
+              : 'Rooms'}
         </h2>
         {rooms === null ? (
           <p className="flex items-center gap-2 text-sm text-zinc-400">

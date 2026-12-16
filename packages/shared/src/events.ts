@@ -1,5 +1,5 @@
 import type { SendMessageInput } from './schemas';
-import type { AppNotification, ChatMessage, MessageRemoval, UserSummary, WatchControl, WatchState } from './types';
+import type { AppNotification, ChatMessage, LessonRound, MessageRemoval, UserSummary, WatchControl, WatchState } from './types';
 
 /** Acknowledgement callback used by client-to-server events. */
 export type AckResult<T extends object = object> = ({ ok: true } & T) | { ok: false; error: string };
@@ -60,4 +60,6 @@ export interface ServerToClientEvents {
   'watch:state': (state: WatchState) => void;
   'bot:stream': (payload: BotStream) => void;
   'bot:stream:end': (payload: BotStreamEnd) => void;
+  /** A lesson room's round started, moved on a message, or ended (null). */
+  'lesson:round': (payload: { roomId: string; round: LessonRound | null }) => void;
 }

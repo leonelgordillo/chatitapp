@@ -4,12 +4,14 @@ import { ArrowLeft, Crown, Hourglass, Lock, MessagesSquare, Tv, UserPlus, Users,
 import { useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router';
 import { Composer } from '../components/Composer';
+import { LessonBar } from '../components/LessonBar';
 import { MessageList } from '../components/MessageList';
 import { useToast } from '../components/Toaster';
 import { canControlWatch, WatchParty } from '../components/WatchParty';
-import { AiBadge, Avatar, Button, EmptyState, ErrorNotice, Field, IconButton, Modal, Spinner } from '../components/ui';
+import { AiBadge, Avatar, Button, EmptyState, ErrorNotice, Field, GuideBadge, IconButton, Modal, Spinner } from '../components/ui';
 import { useMe } from '../hooks/auth';
 import { keys, useDocumentTitle, useFriends, useRoom } from '../hooks/queries';
+import { useLessonRound } from '../hooks/useLessonRound';
 import { useRoomChat, type TypingUser } from '../hooks/useRoomChat';
 import { useWatchParty } from '../hooks/useWatchParty';
 import { api, ApiError, errorMessage } from '../lib/api';
@@ -103,11 +105,10 @@ function ChatRoom({ room, me }: { room: RoomSummary; me: Me }) {
   const [inviteOpen, setInviteOpen] = useState(false);
   const [reporting, setReporting] = useState<ChatMessage | null>(null);
   // Watch parties: open from the start in YouTube rooms; elsewhere they open when someone starts one.
-  const watchEnabled = room.kind !== 'era';
-  const party = useWatchParty(room.id, chat.joinCount, watchEnabled);
+  const party = useWatchParty(room.id, chat.joinCount, true);
   const [watchRequested, setWatchRequested] = useState(room.kind === 'youtube');
   const [watchHidden, setWatchHidden] = useState(false);
-  const watchOpen = watchEnabled && !watchHidden && (watchRequested || !!party.state?.videoId);
+  const watchOpen = !watchHidden && (watchRequested || !!party.state?.videoId);
   const watchVideo = (videoId: string) => {
     setWatchHidden(false);
     setWatchRequested(true);
@@ -117,6 +118,8 @@ function ChatRoom({ room, me }: { room: RoomSummary; me: Me }) {
   };
   const cast = room.era?.cast ?? [];
   const firstName = cast[0]?.name;
+  const lesson = room.era?.lesson ?? null;
+  const lessonRound = useLessonRound(room, chat.joinCount);
 
   return (
     <div className="flex h-full">
@@ -133,7 +136,8 @@ function ChatRoom({ room, me }: { room: RoomSummary; me: Me }) {
             <p className="truncate text-xs text-zinc-500">
               {room.era && (
                 <span className="mr-1.5 inline-flex items-center gap-1 text-amber-300/90">
-                  <Hourglass className="size-3" aria-hidden /> {room.era.label}, {room.era.year} ·
+                  <Hourglass className="size-3" aria-hidden /> {room.era.label}, {room.era.year}
+                  {lesson && ' · Lesson'} ·
                 </span>
               )}
               by{' '}
@@ -142,21 +146,19 @@ function ChatRoom({ room, me }: { room: RoomSummary; me: Me }) {
               </Link>
             </p>
           </div>
-          {watchEnabled && (
-            <IconButton
-              label={watchOpen ? 'Hide the watch party' : 'Watch together'}
-              onClick={() => {
-                if (watchOpen) {
-                  setWatchHidden(true);
-                } else {
-                  setWatchHidden(false);
-                  setWatchRequested(true);
-                }
-              }}
-            >
-              <Tv className={cn('size-5', watchOpen && 'text-red-400')} />
-            </IconButton>
-          )}
+          <IconButton
+            label={watchOpen ? 'Hide the watch party' : 'Watch together'}
+            onClick={() => {
+              if (watchOpen) {
+                setWatchHidden(true);
+              } else {
+                setWatchHidden(false);
+                setWatchRequested(true);
+              }
+            }}
+          >
+            <Tv className={cn('size-5', watchOpen && 'text-red-400')} />
+          </IconButton>
           <IconButton label="Invite friends" onClick={() => setInviteOpen(true)}>
             <UserPlus className="size-5" />
           </IconButton>
@@ -168,6 +170,16 @@ function ChatRoom({ room, me }: { room: RoomSummary; me: Me }) {
             <Users className="size-4" aria-hidden /> {chat.members.length}
           </button>
         </header>
+
+        {lesson && (
+          <LessonBar
+            lesson={lesson}
+            round={lessonRound.round}
+            canStop={me.id === room.owner.id || me.id === lessonRound.round?.startedBy.id}
+            onStart={lessonRound.start}
+            onStop={lessonRound.stop}
+          />
+        )}
 
         {watchOpen && <WatchParty room={room} me={me} members={chat.members} party={party} />}
 
@@ -188,7 +200,8 @@ function ChatRoom({ room, me }: { room: RoomSummary; me: Me }) {
             ownerId={room.owner.id}
             onDelete={(message) => chat.deleteMessage(message, message.author?.id === me.id ? 'author' : 'owner')}
             onReport={setReporting}
-            onWatchVideo={watchEnabled ? watchVideo : undefined}
+            onWatchVideo={watchVideo}
+            guideId={lesson?.guide.id}
             emptyHint={
               firstName
                 ? `It's ${room.era?.year}. Say hi, or @${firstName} to talk to a character.`
@@ -208,14 +221,20 @@ function ChatRoom({ room, me }: { room: RoomSummary; me: Me }) {
       </section>
 
       <aside className="hidden w-60 shrink-0 border-l border-ink-700 lg:block" aria-label="People here">
-        <MemberList members={chat.members} cast={cast} ownerId={room.owner.id} />
+        <MemberList members={chat.members} cast={cast} guide={lesson?.guide} ownerId={room.owner.id} />
       </aside>
 
       {membersOpen && (
         <div className="fixed inset-0 z-40 lg:hidden">
           <div className="absolute inset-0 bg-black/60" onClick={() => setMembersOpen(false)} aria-hidden />
           <aside className="absolute inset-y-0 right-0 w-72 max-w-[85vw] border-l border-ink-700 bg-ink-950 shadow-2xl" aria-label="People here">
-            <MemberList members={chat.members} cast={cast} ownerId={room.owner.id} onClose={() => setMembersOpen(false)} />
+            <MemberList
+              members={chat.members}
+              cast={cast}
+              guide={lesson?.guide}
+              ownerId={room.owner.id}
+              onClose={() => setMembersOpen(false)}
+            />
           </aside>
         </div>
       )}
@@ -300,11 +319,14 @@ function TypingIndicator({ typing }: { typing: TypingUser[] }) {
 function MemberList({
   members,
   cast,
+  guide,
   ownerId,
   onClose,
 }: {
   members: UserSummary[];
   cast: BotCharacter[];
+  /** Lesson rooms' present-day guide. */
+  guide?: BotCharacter;
   ownerId: string;
   onClose?: () => void;
 }) {
@@ -337,9 +359,9 @@ function MemberList({
         {cast.length > 0 && (
           <>
             <li className="px-2 pt-4 pb-2">
-              <h2 className="text-xs font-semibold tracking-wide text-zinc-500 uppercase">Characters · {cast.length}</h2>
+              <h2 className="text-xs font-semibold tracking-wide text-zinc-500 uppercase">Characters · {cast.length + (guide ? 1 : 0)}</h2>
             </li>
-            {cast.map((character) => (
+            {[...(guide ? [guide] : []), ...cast].map((character) => (
               <li key={character.id}>
                 <Link
                   to={`/u/${character.username}`}
@@ -349,7 +371,7 @@ function MemberList({
                   <span className="min-w-0 flex-1">
                     <span className="flex items-center gap-1.5">
                       <span className="truncate">{character.username}</span>
-                      <AiBadge />
+                      {character === guide ? <GuideBadge /> : <AiBadge />}
                     </span>
                     <span className="block truncate text-xs text-zinc-500">{character.tagline}</span>
                   </span>

@@ -7,8 +7,11 @@ import { attemptsOf, claudeGenerator, type StreamingClient } from '../src/ai/cla
 import { costMicros, priceOf } from '../src/ai/cost';
 import { ERAS } from '../src/ai/eras';
 import { ERA_PHOTOS } from '../src/ai/eras/photos';
+import { ERA_TOPICS, findTopic } from '../src/ai/eras/topics';
+import { ERA_VIDEOS, eraVideoByYoutubeId, findEraVideo } from '../src/ai/eras/videos';
 import { BotRegistry } from '../src/ai/bots';
-import { addresses, eraPrompt, photoTag, tidyReply, transcript, type ReplyParams } from '../src/ai/prompt';
+import { namesList } from '../src/ai/guide';
+import { addresses, eraPrompt, guidePrompt, shareTag, tidyReply, transcript, type ReplyParams } from '../src/ai/prompt';
 
 const eighties = ERAS.find((era) => era.id === '1980s')!;
 const roxy: Bot = {
@@ -82,6 +85,23 @@ describe('transcript', () => {
     );
     expect(text).toContain('leo: [shared an image] look Roxy_85: I love New Coke');
     expect(text).not.toContain('\nRoxy_85:');
+  });
+
+  it('says which era video a YouTube message shows, so characters can talk about it', () => {
+    const youtube = (youtubeId: string) => ({
+      id: 2,
+      roomId: 'r',
+      kind: 'youtube' as const,
+      body: 'watch this',
+      author: { id: 'u', username: 'leo', avatarUrl: null, isBot: false },
+      attachment: null,
+      youtubeId,
+      removed: null,
+      createdAt: '',
+    });
+    const text = transcript([youtube('o-0ygW-B_gI'), youtube('dQw4w9WgXcQ')], roxy);
+    expect(text).toContain("leo: [shared a video: Queen doing 'Radio Ga Ga' at Live Aid");
+    expect(text).toContain('leo: [shared a YouTube video] watch this');
   });
 });
 
@@ -221,12 +241,108 @@ describe('era photos', () => {
     expect(prompt).toContain('[photo:statue-of-liberty] The Statue of Liberty wrapped in scaffolding');
   });
 
-  it('reads the photo tag and strips tags from the text, even half-written ones', () => {
-    expect(photoTag('Look at this! [photo:statue-of-liberty]')).toBe('statue-of-liberty');
-    expect(photoTag('no photo here')).toBeNull();
+  it('reads the photo or video tag and strips tags from the text, even half-written ones', () => {
+    expect(shareTag('Look at this! [photo:statue-of-liberty]')).toEqual({ kind: 'photo', id: 'statue-of-liberty' });
+    expect(shareTag('Turn it up! [Video: Live-Aid]')).toEqual({ kind: 'video', id: 'live-aid' });
+    expect(shareTag('[photo:statue-of-liberty] or [video:live-aid]')).toEqual({ kind: 'video', id: 'live-aid' });
+    expect(shareTag('no photo here [link:x]')).toBeNull();
     expect(tidyReply('Look at this! [photo:statue-of-liberty]', roxy)).toBe('Look at this!');
-    for (const partial of ['Look at this! [', 'Look at this! [pho', 'Look at this! [photo:sta']) {
-      expect(tidyReply(partial, roxy)).toBe('Look at this!');
+    expect(tidyReply('Turn it up! [video:live-aid]', roxy)).toBe('Turn it up!');
+    for (const partial of ['[', '[pho', '[photo:sta', '[v', '[vide', '[video:', '[video:live-a']) {
+      expect(tidyReply(`Look at this! ${partial}`, roxy)).toBe('Look at this!');
     }
+    expect(tidyReply('Look at this! [very cool]', roxy)).toBe('Look at this! [very cool]');
+  });
+});
+
+describe('era videos', () => {
+  it('has videos for every decade, with valid, unique ids', () => {
+    const youtubeIds = Object.values(ERA_VIDEOS).flat().map((video) => video.youtubeId);
+    expect(new Set(youtubeIds).size, 'a video belongs to one era').toBe(youtubeIds.length);
+    for (const era of ERAS) {
+      const videos = ERA_VIDEOS[era.id] ?? [];
+      expect(videos.length, era.id).toBeGreaterThanOrEqual(2);
+      expect(new Set(videos.map((v) => v.id)).size).toBe(videos.length);
+      for (const video of videos) {
+        expect(video.id).toMatch(/^[a-z0-9-]+$/);
+        expect(video.youtubeId).toMatch(/^[\w-]{11}$/);
+        expect(video.caption.length).toBeGreaterThan(10);
+        expect(video.channel).not.toBe('');
+      }
+    }
+  });
+
+  it('looks videos up by id and by YouTube id', () => {
+    expect(findEraVideo('1980s', 'live-aid')?.youtubeId).toBe('o-0ygW-B_gI');
+    expect(findEraVideo('1990s', 'live-aid')).toBeUndefined();
+    expect(eraVideoByYoutubeId('o-0ygW-B_gI')).toMatchObject({ eraId: '1980s', video: { id: 'live-aid' } });
+    expect(eraVideoByYoutubeId('dQw4w9WgXcQ')).toBeUndefined();
+    expect(eraVideoByYoutubeId(null)).toBeUndefined();
+  });
+
+  it('lists the videos in the cached era prompt, after the photos', () => {
+    const prompt = eraPrompt(eighties, new BotRegistry([roxy]));
+    expect(prompt).toContain("[video:live-aid] Queen doing 'Radio Ga Ga' at Live Aid");
+    expect(prompt).toContain('e.g. [photo:shuttle-launch] or [video:live-aid]');
+    expect(prompt.indexOf('Videos:')).toBeGreaterThan(prompt.indexOf('Photos:'));
+  });
+});
+
+/** Years after `year` in a text, decades like "1960s" included. Titles that only look like years don't count. */
+const laterYears = (text: string, year: number) =>
+  [...text.replaceAll('2001: A Space Odyssey', '').matchAll(/(?<!\d)(1[89]\d\d|20\d\d)(?!\d)/g)]
+    .map((match) => Number(match[1]))
+    .filter((found) => found > year);
+
+describe('lesson rooms', () => {
+  it('has a few topics for every decade, with notes on then and on what happened next', () => {
+    for (const era of ERAS) {
+      const topics = ERA_TOPICS[era.id] ?? [];
+      expect(topics.length, era.id).toBeGreaterThanOrEqual(4);
+      expect(new Set(topics.map((topic) => topic.id)).size).toBe(topics.length);
+      for (const topic of topics) {
+        expect(topic.id).toMatch(/^[a-z0-9-]{1,40}$/);
+        expect(topic.title.length).toBeGreaterThan(3);
+        expect(topic.then.length, `${era.id}/${topic.id}`).toBeGreaterThan(80);
+        expect(topic.next.length, `${era.id}/${topic.id}`).toBeGreaterThan(80);
+      }
+    }
+    expect(findTopic('1950s', 'boycott')?.title).toBe('The bus boycott');
+    expect(findTopic('1980s', 'boycott')).toBeUndefined();
+  });
+
+  it('keeps the characters in their own time: nothing they are told mentions a later year', () => {
+    for (const era of ERAS) {
+      const texts = [
+        era.when,
+        era.blurb,
+        era.reference,
+        ...era.personas.flatMap((persona) => [persona.tagline, persona.bio, persona.prompt]),
+        ...(ERA_TOPICS[era.id] ?? []).map((topic) => topic.then),
+        ...(ERA_PHOTOS[era.id] ?? []).map((photo) => photo.caption),
+        ...(ERA_VIDEOS[era.id] ?? []).map((video) => video.caption),
+      ];
+      for (const text of texts) expect(laterYears(text, era.year), `${era.id}: ${text.slice(0, 80)}`).toEqual([]);
+    }
+  });
+
+  it('tells only the guide what happened next', () => {
+    const registry = new BotRegistry([]);
+    for (const era of ERAS) {
+      const characters = eraPrompt(era, registry);
+      const guide = guidePrompt(era, registry);
+      expect(guide).toContain(`The room is set in ${era.when}.`);
+      for (const topic of ERA_TOPICS[era.id] ?? []) {
+        expect(characters).not.toContain(topic.next);
+        expect(guide).toContain(topic.next);
+      }
+    }
+  });
+
+  it('names the cast the way people would', () => {
+    const named = (...names: string[]) => names.map((name) => ({ ...roxy, persona: { ...roxy.persona, name } }));
+    expect(namesList(named('Bernice'))).toBe('Bernice');
+    expect(namesList(named('Bernice', 'Dottie'))).toBe('Bernice and Dottie');
+    expect(namesList(named('Bernice', 'Dottie', 'Harold'))).toBe('Bernice, Dottie and Harold');
   });
 });

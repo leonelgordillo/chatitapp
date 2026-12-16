@@ -54,7 +54,7 @@ export async function registerUser(app: FastifyInstance, username = uniqueName('
   const res = await app.inject({
     method: 'POST',
     url: '/api/auth/register',
-    payload: { username, email: `${username.toLowerCase()}@example.com`, password },
+    payload: { username, email: `${username.toLowerCase()}@example.com`, password, confirmAge: true },
   });
   expect(res.statusCode, res.body).toBe(201);
   return { user: res.json().user, cookie: sessionCookie(res.cookies), password };

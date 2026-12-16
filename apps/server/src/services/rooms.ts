@@ -1,8 +1,9 @@
 import { randomBytes } from 'node:crypto';
 import { extractYouTubeId, type CreateRoomInput, type RoomSummary } from '@chatit/shared';
 import { and, arrayContains, desc, eq } from 'drizzle-orm';
-import { toRoomEra } from '../ai/bots';
+import { toRoomEra, type Bot } from '../ai/bots';
 import { findEra, personaKey } from '../ai/eras';
+import { welcomeText } from '../ai/guide';
 import { hashPassword, verifyPassword } from '../auth/password';
 import type { SessionUser } from '../auth/sessions';
 import type { AppContext } from '../context';
@@ -11,6 +12,7 @@ import { roomMembers, rooms, users, type RoomRow } from '../db/schema';
 import { first, summaryColumns, toUserSummary, type SummarySource } from '../lib/dto';
 import { badRequest, forbidden, isUniqueViolation, notFound } from '../lib/errors';
 import { areFriends } from './friends';
+import { postMessage } from './messages';
 import { notify } from './notifications';
 import { findUserByUsername } from './users';
 
@@ -56,7 +58,15 @@ export function toRoomSummary(ctx: AppContext, { room, owner, hasAccess }: RoomA
     topic: room.topic,
     kind: room.kind,
     youtubeId: room.youtubeId,
-    era: room.kind === 'era' && room.eraId ? toRoomEra(ctx.ai.bots, room.eraId, room.eraCast ?? []) : null,
+    era:
+      room.kind === 'era' && room.eraId
+        ? toRoomEra(
+            ctx.ai.bots,
+            room.eraId,
+            room.eraCast ?? [],
+            room.lesson ? { round: ctx.ai.director?.round(room.id) ?? null } : null,
+          )
+        : null,
     isPrivate: room.passwordHash !== null,
     owner: toUserSummary(owner),
     createdAt: room.createdAt.toISOString(),
@@ -65,11 +75,11 @@ export function toRoomSummary(ctx: AppContext, { room, owner, hasAccess }: RoomA
   };
 }
 
-/** Lists rooms, optionally only those owned by a user or with a given AI character in the cast. */
+/** Lists rooms, optionally only those owned by a user, with a given AI character in the cast, or lesson rooms. */
 export async function listRooms(
   ctx: AppContext,
   viewerId: string,
-  filter: { ownerId?: string; castKey?: string } = {},
+  filter: { ownerId?: string; castKey?: string; lesson?: boolean } = {},
 ): Promise<RoomSummary[]> {
   const rows = await ctx.db
     .select({ room: rooms, owner: ownerColumns, role: roomMembers.role })
@@ -80,6 +90,7 @@ export async function listRooms(
       and(
         filter.ownerId ? eq(rooms.ownerId, filter.ownerId) : undefined,
         filter.castKey ? arrayContains(rooms.eraCast, [filter.castKey]) : undefined,
+        filter.lesson ? eq(rooms.lesson, true) : undefined,
       ),
     )
     .orderBy(desc(rooms.createdAt))
@@ -96,24 +107,41 @@ export async function listRooms(
 export async function createRoom(ctx: AppContext, owner: SessionUser, input: CreateRoomInput): Promise<RoomSummary> {
   const youtubeId = input.kind === 'youtube' ? extractYouTubeId(input.youtubeUrl ?? '') : null;
   if (input.kind === 'youtube' && !youtubeId) throw badRequest('Enter a valid YouTube video link');
-  const { eraId, eraCast } = input.kind === 'era' ? eraCastFor(ctx, input) : { eraId: null, eraCast: null };
+  const era = input.kind === 'era' ? eraCastFor(ctx, input) : null;
   const passwordHash = input.password ? await hashPassword(input.password) : null;
   const topic = ctx.moderation.screenTopic(input.topic);
+  const values = {
+    topic,
+    kind: input.kind,
+    youtubeId,
+    eraId: era?.eraId ?? null,
+    eraCast: era?.eraCast ?? null,
+    lesson: era?.guide != null,
+    ownerId: owner.id,
+    passwordHash,
+  };
 
+  const room = await insertRoom(ctx, owner, values);
+  if (era?.guide) {
+    const body = welcomeText(era.era, era.cast, era.guide);
+    try {
+      await postMessage(ctx, era.guide.user, { kind: 'text', roomId: room.id, body });
+    } catch (error) {
+      ctx.log.error({ err: error, roomId: room.id }, "couldn't post the guide's welcome");
+    }
+  }
+  return toRoomSummary(ctx, { room, owner, hasAccess: true });
+}
+
+async function insertRoom(ctx: AppContext, owner: SessionUser, values: Omit<typeof rooms.$inferInsert, 'id'>): Promise<RoomRow> {
   for (let attempt = 1; ; attempt++) {
     const id = generateRoomId();
     try {
-      const room = await ctx.db.transaction(async (tx) => {
-        const created = first(
-          await tx
-            .insert(rooms)
-            .values({ id, topic, kind: input.kind, youtubeId, eraId, eraCast, ownerId: owner.id, passwordHash })
-            .returning(),
-        );
+      return await ctx.db.transaction(async (tx) => {
+        const created = first(await tx.insert(rooms).values({ id, ...values }).returning());
         await tx.insert(roomMembers).values({ roomId: id, userId: owner.id, role: 'owner' });
         return created;
       });
-      return toRoomSummary(ctx, { room, owner, hasAccess: true });
     } catch (error) {
       if (attempt < 3 && isUniqueViolation(error)) continue; // astronomically unlikely ID collision
       throw error;
@@ -121,18 +149,23 @@ export async function createRoom(ctx: AppContext, owner: SessionUser, input: Cre
   }
 }
 
-/** Checks an era room's decade and characters, returning what to store. */
-function eraCastFor(ctx: AppContext, input: CreateRoomInput): { eraId: string; eraCast: string[] } {
+/** Checks an era room's decade and characters (and its guide, for a lesson room), returning what to store. */
+function eraCastFor(ctx: AppContext, input: CreateRoomInput) {
   if (!ctx.ai.enabled) throw badRequest("AI characters aren't switched on for this server");
   const era = findEra(input.eraId);
   if (!era) throw badRequest('Pick a decade');
-  const eraCast = (input.cast ?? []).map((id) => {
+  const cast = (input.cast ?? []).map((id) => {
     const persona = era.personas.find((p) => p.id === id);
-    const key = persona && personaKey(era, persona);
-    if (!key || !ctx.ai.bots.get(key)) throw badRequest(`Pick characters from ${era.label}`);
-    return key;
+    const bot = persona && ctx.ai.bots.get(personaKey(era, persona));
+    if (!bot) throw badRequest(`Pick characters from ${era.label}`);
+    return bot;
   });
-  return { eraId: era.id, eraCast };
+  let guide: Bot | null = null;
+  if (input.lesson) {
+    guide = ctx.ai.bots.guide(era);
+    if (!guide) throw badRequest("Lesson rooms aren't available right now");
+  }
+  return { era, eraId: era.id, eraCast: cast.map((bot) => bot.key), cast, guide };
 }
 
 /** Grants access to a room. Private rooms check the password server-side. */

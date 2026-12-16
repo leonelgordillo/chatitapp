@@ -169,7 +169,7 @@ describe('watch parties', () => {
     expect(state.position).toBeLessThan(42);
   });
 
-  it("needs you to be in the room, and isn't available in era rooms", async () => {
+  it('needs you to be in the room', async () => {
     const room = await createRoom({ kind: 'youtube', youtubeUrl: VIDEO });
     const outsider = await connect(url, { cookie: guest.cookie });
     sockets.push(outsider);

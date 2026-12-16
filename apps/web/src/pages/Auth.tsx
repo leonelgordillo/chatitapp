@@ -81,7 +81,7 @@ export function RegisterPage() {
   useDocumentTitle('Create an account');
   const register = useRegister();
   const { search } = useLocation();
-  const [form, setForm] = useState({ username: '', email: '', password: '' });
+  const [form, setForm] = useState({ username: '', email: '', password: '', confirmAge: false });
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   const onSubmit = (event: FormEvent) => {
@@ -134,6 +134,24 @@ export function RegisterPage() {
           error={errors.password}
           hint="At least 8 characters."
         />
+        <div>
+          <label className="flex cursor-pointer items-center gap-2.5 text-sm text-zinc-300">
+            <input
+              type="checkbox"
+              checked={form.confirmAge}
+              onChange={(e) => setForm({ ...form, confirmAge: e.target.checked })}
+              aria-invalid={!!errors.confirmAge}
+              aria-describedby={errors.confirmAge ? 'confirm-age-error' : undefined}
+              className="size-4 accent-violet-500"
+            />
+            I'm 13 or older
+          </label>
+          {errors.confirmAge && (
+            <p id="confirm-age-error" className="mt-1 text-xs text-rose-400">
+              {errors.confirmAge}
+            </p>
+          )}
+        </div>
         <Button type="submit" loading={register.isPending} className="mt-2">
           Create account
         </Button>
