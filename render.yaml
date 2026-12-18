@@ -57,6 +57,12 @@ services:
       # rooms off and only the word filter moderating.
       - key: ANTHROPIC_API_KEY
         sync: false
+      # Sign in with Google (optional): the OAuth client from Google Cloud. Its
+      # redirect URI must be https://<this service's address>/api/auth/google/callback.
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
       # Spending limits per UTC day, in US dollars.
       - key: AI_DAILY_BUDGET_USD
         value: "5"

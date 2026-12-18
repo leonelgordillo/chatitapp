@@ -2,13 +2,14 @@ import {
   changePasswordSchema,
   loginSchema,
   registerSchema,
+  setPasswordSchema,
   updatePreferencesSchema,
 } from '@chatit/shared';
 import { eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { clearSessionCookie, requireUser, startSession } from '../auth/hooks';
 import { hashPassword, verifyAgainstDummy, verifyPassword } from '../auth/password';
-import { deleteSession, deleteUserSessions, SESSION_COOKIE } from '../auth/sessions';
+import { deleteSession, deleteUserSessions, SESSION_COOKIE, toSessionUser } from '../auth/sessions';
 import type { AppContext } from '../context';
 import { users } from '../db/schema';
 import { first, toMe } from '../lib/dto';
@@ -37,19 +38,22 @@ export function authRoutes(app: FastifyInstance, ctx: AppContext) {
       throw error;
     }
     await startSession(ctx, reply, user.id);
-    const { passwordHash: _omit, ...sessionUser } = user;
-    return reply.code(201).send({ user: toMe(sessionUser) });
+    return reply.code(201).send({ user: toMe(toSessionUser(user)) });
   });
 
   app.post('/api/auth/login', { config: authRateLimit }, async (request, reply) => {
     const input = parse(loginSchema, request.body);
     const user = await findUserByUsername(ctx.db, input.username);
-    const valid = user ? await verifyPassword(user.passwordHash, input.password) : await verifyAgainstDummy(input.password);
+    const valid = user?.passwordHash
+      ? await verifyPassword(user.passwordHash, input.password)
+      : await verifyAgainstDummy(input.password);
+    if (user && user.passwordHash === null) {
+      throw unauthorized('This account signs in with Google. Use “Continue with Google” instead.');
+    }
     // AI characters have no usable password, but refuse them outright too.
     if (!user || !valid || user.botKey !== null) throw unauthorized('Wrong username or password');
     await startSession(ctx, reply, user.id);
-    const { passwordHash: _omit, ...sessionUser } = user;
-    return { user: toMe(sessionUser) };
+    return { user: toMe(toSessionUser(user)) };
   });
 
   app.post('/api/auth/logout', async (request, reply) => {
@@ -64,18 +68,23 @@ export function authRoutes(app: FastifyInstance, ctx: AppContext) {
     const me = requireUser(request);
     const changes = parse(updatePreferencesSchema, request.body);
     if (Object.keys(changes).length === 0) return { user: toMe(me) };
-    const { passwordHash: _omit, ...updated } = first(
-      await ctx.db.update(users).set(changes).where(eq(users.id, me.id)).returning(),
-    );
-    return { user: toMe(updated) };
+    const updated = first(await ctx.db.update(users).set(changes).where(eq(users.id, me.id)).returning());
+    return { user: toMe(toSessionUser(updated)) };
   });
 
   app.post('/api/me/password', { config: authRateLimit }, async (request, reply) => {
     const me = requireUser(request);
-    const input = parse(changePasswordSchema, request.body);
     const [row] = await ctx.db.select({ passwordHash: users.passwordHash }).from(users).where(eq(users.id, me.id));
-    if (!row || !(await verifyPassword(row.passwordHash, input.currentPassword))) {
-      throw badRequest('Your current password is incorrect');
+    // Changing a password needs the current one. Accounts made with Google can add one without.
+    let input: { newPassword: string };
+    if (row?.passwordHash) {
+      const change = parse(changePasswordSchema, request.body);
+      if (!(await verifyPassword(row.passwordHash, change.currentPassword))) {
+        throw badRequest('Your current password is incorrect');
+      }
+      input = change;
+    } else {
+      input = parse(setPasswordSchema, request.body);
     }
     await ctx.db
       .update(users)
@@ -97,9 +106,7 @@ export function authRoutes(app: FastifyInstance, ctx: AppContext) {
       maxVideoBytes: 0,
     });
     const avatarKey = upload.url.slice('/uploads/'.length);
-    const { passwordHash: _omit, ...updated } = first(
-      await ctx.db.update(users).set({ avatarKey }).where(eq(users.id, me.id)).returning(),
-    );
-    return { user: toMe(updated) };
+    const updated = first(await ctx.db.update(users).set({ avatarKey }).where(eq(users.id, me.id)).returning());
+    return { user: toMe(toSessionUser(updated)) };
   });
 }

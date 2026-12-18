@@ -22,7 +22,10 @@ export const users = pgTable(
     id: uuid('id').primaryKey().defaultRandom(),
     username: text('username').notNull(),
     email: text('email').notNull(),
-    passwordHash: text('password_hash').notNull(),
+    /** Null for accounts that only sign in with Google. */
+    passwordHash: text('password_hash'),
+    /** The Google account's stable ID ("sub"), once the user signs in with Google or connects it. */
+    googleId: text('google_id'),
     avatarKey: text('avatar_key'),
     allowInvites: boolean('allow_invites').notNull().default(true),
     showCreatedRooms: boolean('show_created_rooms').notNull().default(true),
@@ -37,6 +40,7 @@ export const users = pgTable(
     uniqueIndex('users_username_lower_idx').on(sql`lower(${t.username})`),
     uniqueIndex('users_email_lower_idx').on(sql`lower(${t.email})`),
     uniqueIndex('users_bot_key_idx').on(t.botKey),
+    uniqueIndex('users_google_id_idx').on(t.googleId),
   ],
 );
 

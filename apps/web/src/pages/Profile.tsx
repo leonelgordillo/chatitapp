@@ -1,4 +1,4 @@
-import { changePasswordSchema, type Me, type PublicProfile } from '@chatit/shared';
+import { changePasswordSchema, setPasswordSchema, type Me, type PublicProfile } from '@chatit/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   Camera,
@@ -12,12 +12,13 @@ import {
   UserMinus,
   UserPlus,
 } from 'lucide-react';
-import { useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { Link, useParams } from 'react-router';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { Link, useParams, useSearchParams } from 'react-router';
+import { GoogleButton, googleErrorMessage, GoogleLogo } from '../components/GoogleButton';
 import { RoomCard } from '../components/RoomCard';
 import { useToast } from '../components/Toaster';
 import { AiBadge, Avatar, Button, EmptyState, ErrorNotice, Field, Spinner } from '../components/ui';
-import { meKey, useMe } from '../hooks/auth';
+import { meKey, useAuthProviders, useMe } from '../hooks/auth';
 import { keys, useDocumentTitle, useFriendActions, useFriends, useProfile } from '../hooks/queries';
 import { api, ApiError, errorMessage, uploadFile } from '../lib/api';
 import { cn, formatMonthYear, issuesByField } from '../lib/format';
@@ -243,20 +244,59 @@ function Settings({ me }: { me: Me }) {
   const [passwords, setPasswords] = useState({ currentPassword: '', newPassword: '' });
   const [passwordErrors, setPasswordErrors] = useState<Record<string, string>>({});
   const changePassword = useMutation({
-    mutationFn: (input: typeof passwords) => api<void>('/me/password', { method: 'POST', json: input }),
+    mutationFn: (input: { currentPassword?: string; newPassword: string }) =>
+      api<void>('/me/password', { method: 'POST', json: input }),
     onSuccess: () => {
       setPasswords({ currentPassword: '', newPassword: '' });
-      toast('Password changed. Your other devices were signed out.');
+      toast(
+        me.hasPassword
+          ? 'Password changed. Your other devices were signed out.'
+          : 'Password added. You can sign in with it too. Your other devices were signed out.',
+      );
+      void queryClient.invalidateQueries({ queryKey: meKey });
     },
   });
 
+  // Accounts made with Google have no password to check; they can add one.
   const onChangePassword = (event: FormEvent) => {
     event.preventDefault();
-    const parsed = changePasswordSchema.safeParse(passwords);
+    const parsed = me.hasPassword ? changePasswordSchema.safeParse(passwords) : setPasswordSchema.safeParse(passwords);
     if (!parsed.success) return setPasswordErrors(issuesByField(parsed.error.issues));
     setPasswordErrors({});
     changePassword.mutate(parsed.data);
   };
+
+  const providers = useAuthProviders();
+  const disconnectGoogle = useMutation({
+    mutationFn: () => api<{ user: Me }>('/me/google', { method: 'DELETE' }),
+    onSuccess: ({ user }) => {
+      queryClient.setQueryData(meKey, user);
+      toast('Google disconnected. Sign in with your username and password from now on.');
+    },
+    onError: (error) => toast(errorMessage(error), { tone: 'error' }),
+  });
+
+  // Back from connecting Google: say how it went, then tidy the address bar.
+  const [params, setParams] = useSearchParams();
+  const googleResult = params.get('google');
+  const googleError = params.get('google_error');
+  useEffect(() => {
+    if (!googleResult && !googleError) return;
+    if (googleResult === 'connected') {
+      toast('Google connected. You can sign in with it now.');
+      void queryClient.invalidateQueries({ queryKey: meKey });
+    } else if (googleError) {
+      toast(googleErrorMessage(googleError)!, { tone: 'error' });
+    }
+    setParams(
+      (current) => {
+        current.delete('google');
+        current.delete('google_error');
+        return current;
+      },
+      { replace: true },
+    );
+  }, [googleResult, googleError, queryClient, setParams, toast]);
 
   return (
     <section>
@@ -308,17 +348,52 @@ function Settings({ me }: { me: Me }) {
           />
         </SettingsCard>
 
-        <SettingsCard icon={<KeyRound className="size-4" />} title="Change password">
+        {(providers.data?.google || me.googleConnected) && (
+          <SettingsCard icon={<GoogleLogo />} title="Google sign-in">
+            {me.googleConnected ? (
+              <div className="flex flex-col items-start gap-3">
+                <p className="text-sm text-zinc-300">
+                  <Check className="mr-1.5 inline size-4 text-emerald-400" aria-hidden />
+                  Connected. You can sign in with Google.
+                </p>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  loading={disconnectGoogle.isPending}
+                  disabled={!me.hasPassword}
+                  onClick={() => disconnectGoogle.mutate()}
+                >
+                  Disconnect Google
+                </Button>
+                {!me.hasPassword && (
+                  <p className="text-xs text-zinc-400">Add a password below first, so you can still sign in without Google.</p>
+                )}
+              </div>
+            ) : (
+              <div className="flex flex-col items-start gap-3">
+                <p className="text-sm text-zinc-300">Sign in with your Google account instead of typing your password.</p>
+                <GoogleButton link label="Connect Google" />
+              </div>
+            )}
+          </SettingsCard>
+        )}
+
+        <SettingsCard icon={<KeyRound className="size-4" />} title={me.hasPassword ? 'Change password' : 'Add a password'}>
           <form onSubmit={onChangePassword} noValidate className="flex flex-col gap-3">
             {changePassword.error && <ErrorNotice>{errorMessage(changePassword.error)}</ErrorNotice>}
-            <Field
-              label="Current password"
-              type="password"
-              autoComplete="current-password"
-              value={passwords.currentPassword}
-              onChange={(e) => setPasswords({ ...passwords, currentPassword: e.target.value })}
-              error={passwordErrors.currentPassword}
-            />
+            {!me.hasPassword && (
+              <p className="text-sm text-zinc-300">You sign in with Google. Add a password to sign in with your username too.</p>
+            )}
+            {me.hasPassword && (
+              <Field
+                label="Current password"
+                type="password"
+                autoComplete="current-password"
+                value={passwords.currentPassword}
+                onChange={(e) => setPasswords({ ...passwords, currentPassword: e.target.value })}
+                error={passwordErrors.currentPassword}
+              />
+            )}
             <Field
               label="New password"
               type="password"
@@ -329,7 +404,7 @@ function Settings({ me }: { me: Me }) {
               hint="At least 8 characters. Other devices will be signed out."
             />
             <Button type="submit" variant="secondary" loading={changePassword.isPending} className="self-start">
-              Update password
+              {me.hasPassword ? 'Update password' : 'Add password'}
             </Button>
           </form>
         </SettingsCard>

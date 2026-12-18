@@ -1,7 +1,7 @@
 import type { BotCharacter, CharacterProfile, LessonRound, RoomEra } from '@chatit/shared';
 import { eq, isNotNull } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
-import type { SessionUser } from '../auth/sessions';
+import { toSessionUser, type SessionUser } from '../auth/sessions';
 import type { Db } from '../db/client';
 import { users, type UserRow } from '../db/schema';
 import { toUserSummary } from '../lib/dto';
@@ -97,7 +97,7 @@ export function guideProfile(): CharacterProfile {
   return { name: GUIDE.name, tagline: GUIDE.tagline, bio: GUIDE.bio, era: null };
 }
 
-const withoutPassword = ({ passwordHash: _omit, ...user }: UserRow): SessionUser => user;
+const withoutPassword = (user: UserRow): SessionUser => toSessionUser(user);
 
 /**
  * Makes sure every character, and the guide, has a user account, creating the missing ones.

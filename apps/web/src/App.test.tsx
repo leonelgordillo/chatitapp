@@ -161,6 +161,101 @@ describe('routing and auth', () => {
   });
 });
 
+describe('Google sign-in', () => {
+  const googleOn = { 'GET /api/auth/providers': () => [200, { google: true }] as [number, unknown] };
+
+  it('offers Google on the sign-in page, and explains why Google sent someone back', async () => {
+    mockApi({ ...signedOut, ...googleOn });
+    renderApp('/login?next=%2Fr%2FRoomAAAAAA&google_error=email_taken');
+    const google = await screen.findByRole('link', { name: 'Continue with Google' });
+    expect(google.getAttribute('href')).toBe('/api/auth/google?next=%2Fr%2FRoomAAAAAA');
+    expect(
+      screen.getByText(
+        "There's already a Chat It account with that email. Sign in with your password, then connect Google in your profile settings.",
+      ),
+    ).toBeTruthy();
+  });
+
+  it("doesn't offer Google when the server has no Google client", async () => {
+    const api = mockApi({ ...signedOut, 'GET /api/auth/providers': () => [200, { google: false }] });
+    renderApp('/register');
+    expect(await screen.findByRole('heading', { name: 'Create your account' })).toBeTruthy();
+    await waitFor(() => expect(api.mock.calls.some(([url]) => url === '/api/auth/providers')).toBe(true));
+    expect(screen.queryByRole('link', { name: 'Continue with Google' })).toBeNull();
+  });
+
+  it('has new Google users pick a username and confirm their age', async () => {
+    const api = mockApi({
+      ...signedIn,
+      ...signedOut,
+      'GET /api/auth/google/signup': () => [200, { email: 'leo@gmail.com', suggestedUsername: 'Leo_G' }],
+      'POST /api/auth/google/signup': () => [201, { user: me, next: '/rooms' }],
+    });
+    renderApp('/welcome/google');
+    const username = (await screen.findByLabelText('Username')) as HTMLInputElement;
+    await waitFor(() => expect(username.value).toBe('Leo_G'));
+    expect(screen.getByText(/Signing up with Google as leo@gmail.com/)).toBeTruthy();
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Create account' }));
+    expect(screen.getByText('You must be 13 or older to use Chat It')).toBeTruthy();
+    expect(api).not.toHaveBeenCalledWith('/api/auth/google/signup', expect.objectContaining({ method: 'POST' }));
+
+    await user.clear(username);
+    await user.type(username, 'leo');
+    await user.click(screen.getByRole('checkbox', { name: "I'm 13 or older" }));
+    await user.click(screen.getByRole('button', { name: 'Create account' }));
+    expect(await screen.findByText('Late night lo-fi')).toBeTruthy();
+    const post = api.mock.calls.find(([url, init]) => url === '/api/auth/google/signup' && init?.method === 'POST');
+    expect(JSON.parse(String(post?.[1]?.body))).toEqual({ username: 'leo', confirmAge: true });
+  });
+
+  it('says so when a Google sign-up has expired', async () => {
+    mockApi({
+      ...signedOut,
+      'GET /api/auth/google/signup': () => [404, { error: 'That Google sign-up has expired. Try “Continue with Google” again.' }],
+    });
+    renderApp('/welcome/google');
+    expect(await screen.findByText('That Google sign-up has expired. Try “Continue with Google” again.')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Continue with Google' }).getAttribute('href')).toBe('/api/auth/google');
+  });
+
+  it('lets Google-only accounts add a password before disconnecting Google', async () => {
+    const googleOnly = { ...me, hasPassword: false, googleConnected: true };
+    const api = mockApi({
+      ...signedIn,
+      ...googleOn,
+      'GET /api/auth/me': () => [200, { user: googleOnly }],
+      'GET /api/users/leo': () => [200, { user: { ...me, createdAt: me.createdAt }, rooms: [], isFriend: false, character: null }],
+      'POST /api/me/password': () => [204, null],
+    });
+    renderApp('/u/leo');
+    expect(await screen.findByText('Connected. You can sign in with Google.')).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Disconnect Google' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByRole('heading', { name: 'Add a password' })).toBeTruthy();
+    expect(screen.queryByLabelText('Current password')).toBeNull();
+
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText('New password'), 'correct-horse-1');
+    await user.click(screen.getByRole('button', { name: 'Add password' }));
+    await waitFor(() => expect(api.mock.calls.some(([url]) => url === '/api/me/password')).toBe(true));
+    const post = api.mock.calls.find(([url]) => url === '/api/me/password');
+    expect(JSON.parse(String(post?.[1]?.body))).toEqual({ newPassword: 'correct-horse-1' });
+  });
+
+  it('offers to connect Google, and says how it went', async () => {
+    mockApi({
+      ...signedIn,
+      ...googleOn,
+      'GET /api/users/leo': () => [200, { user: { ...me, createdAt: me.createdAt }, rooms: [], isFriend: false, character: null }],
+    });
+    renderApp('/u/leo?google_error=already_connected');
+    const connect = await screen.findByRole('link', { name: 'Connect Google' });
+    expect(connect.getAttribute('href')).toBe('/api/auth/google?link=1');
+    expect(await screen.findByText('That Google account is already connected to another Chat It account.')).toBeTruthy();
+  });
+});
+
 describe('rooms list', () => {
   it('filters by type and search, and keeps head-counts live', async () => {
     mockApi(signedIn);

@@ -9,6 +9,8 @@ export const me: Me = {
   email: 'leo@example.test',
   allowInvites: true,
   showCreatedRooms: true,
+  hasPassword: true,
+  googleConnected: false,
   createdAt: '2026-01-01T00:00:00.000Z',
 };
 

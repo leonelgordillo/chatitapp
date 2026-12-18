@@ -16,6 +16,14 @@ export interface ModerationConfig {
   dailyBudgetUsd: number;
 }
 
+/** Sign in with Google: an OAuth client from the Google Cloud console. */
+export interface GoogleConfig {
+  clientId: string;
+  clientSecret: string;
+  /** Where Google sends people back; must be listed on the OAuth client exactly. */
+  redirectUri: string;
+}
+
 /** Where uploads are kept: a local folder, or an S3-compatible bucket such as Cloudflare R2. */
 export type StorageConfig =
   | { kind: 'disk' }
@@ -55,6 +63,8 @@ export interface Config {
   rateLimit: boolean;
   ai: AiConfig;
   moderation: ModerationConfig;
+  /** Null when Google sign-in isn't set up. */
+  google: GoogleConfig | null;
 }
 
 const bool = z
@@ -90,6 +100,9 @@ const envSchema = z.object({
   MODERATION_DAILY_BUDGET_USD: z.coerce.number().nonnegative().default(2),
   ANTHROPIC_API_KEY: z.string().optional(),
   ANTHROPIC_AUTH_TOKEN: z.string().optional(),
+  GOOGLE_CLIENT_ID: z.string().min(1).optional(),
+  GOOGLE_CLIENT_SECRET: z.string().min(1).optional(),
+  GOOGLE_REDIRECT_URI: z.url().optional(),
   // Set by Render on its services.
   RENDER: z.string().optional(),
   RENDER_EXTERNAL_URL: z.string().optional(),
@@ -114,6 +127,13 @@ export function configFromEnv(source: NodeJS.ProcessEnv = process.env): Config {
   // no variable to see, so set AI_ENABLED=true.
   const aiEnabled = env.AI_ENABLED ?? Boolean(env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN);
 
+  // On Render the service's own URL works without setting anything; set APP_ORIGIN
+  // for a custom domain (comma-separate several).
+  const allowedOrigins = (env.APP_ORIGIN || env.RENDER_EXTERNAL_URL || 'http://localhost:5173')
+    .split(',')
+    .map((origin) => origin.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+
   return {
     env: env.NODE_ENV,
     host: env.HOST ?? (env.NODE_ENV === 'production' ? '0.0.0.0' : '127.0.0.1'),
@@ -124,12 +144,7 @@ export function configFromEnv(source: NodeJS.ProcessEnv = process.env): Config {
     storage,
     eraPhotoDir: path.resolve(env.ERA_PHOTO_DIR),
     webDistDir: path.resolve(env.WEB_DIST_DIR),
-    // On Render the service's own URL works without setting anything; set APP_ORIGIN
-    // for a custom domain (comma-separate several).
-    allowedOrigins: (env.APP_ORIGIN || env.RENDER_EXTERNAL_URL || 'http://localhost:5173')
-      .split(',')
-      .map((origin) => origin.trim())
-      .filter(Boolean),
+    allowedOrigins,
     sessionTtlMs: env.SESSION_TTL_DAYS * 24 * 60 * 60 * 1000,
     maxImageBytes: env.MAX_IMAGE_MB * MB,
     maxVideoBytes: env.MAX_VIDEO_MB * MB,
@@ -146,7 +161,19 @@ export function configFromEnv(source: NodeJS.ProcessEnv = process.env): Config {
       ai: env.MODERATION_AI ?? aiEnabled,
       dailyBudgetUsd: env.MODERATION_DAILY_BUDGET_USD,
     },
+    google: googleFromEnv(env, allowedOrigins[0]),
   };
+}
+
+function googleFromEnv(env: z.infer<typeof envSchema>, appOrigin: string | undefined): GoogleConfig | null {
+  const { GOOGLE_CLIENT_ID: clientId, GOOGLE_CLIENT_SECRET: clientSecret } = env;
+  if (!clientId && !clientSecret) return null;
+  if (!clientId || !clientSecret) {
+    throw new Error('Google sign-in needs both GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET');
+  }
+  // Google sends people back to the web app's origin; in development Vite passes /api on to this server.
+  const redirectUri = env.GOOGLE_REDIRECT_URI ?? `${appOrigin}/api/auth/google/callback`;
+  return { clientId, clientSecret, redirectUri };
 }
 
 function storageFromEnv(env: z.infer<typeof envSchema>): StorageConfig {

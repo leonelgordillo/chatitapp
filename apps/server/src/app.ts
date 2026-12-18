@@ -12,6 +12,7 @@ import { seedBots } from './ai/bots';
 import { claudeGenerator, type ReplyGenerator } from './ai/claude';
 import { seedEraPhotos } from './ai/photos';
 import { Director, type DirectorOptions } from './ai/director';
+import { GoogleSignIn, type GoogleCodeExchange } from './auth/google';
 import { registerSessionHook } from './auth/hooks';
 import type { Config } from './config';
 import type { AppContext, ChatServer } from './context';
@@ -24,6 +25,7 @@ import { setupRealtime } from './realtime/socket';
 import { WatchParties, youtubeTitle, type VideoTitleLookup } from './realtime/watch';
 import { authRoutes } from './routes/auth';
 import { eraRoutes } from './routes/eras';
+import { googleRoutes } from './routes/google';
 import { messageRoutes } from './routes/messages';
 import { roomRoutes } from './routes/rooms';
 import { socialRoutes } from './routes/social';
@@ -73,6 +75,8 @@ export interface AppDeps {
   /** Video titles for watch parties. Tests get no network lookups unless they pass one. */
   videoTitle?: VideoTitleLookup;
   storage?: Storage;
+  /** Google's code-for-token exchange, so tests don't call Google. */
+  googleExchange?: GoogleCodeExchange;
 }
 
 export async function buildApp(config: Config, deps: AppDeps = {}): Promise<FastifyInstance> {
@@ -101,6 +105,7 @@ export async function buildApp(config: Config, deps: AppDeps = {}): Promise<Fast
     moderation: null as unknown as Moderator,
     watch: null as unknown as WatchParties,
     storage,
+    google: config.google ? new GoogleSignIn(config.google, deps.googleExchange) : null,
   };
   ctx.watch = new WatchParties(ctx, deps.videoTitle ?? (config.env === 'test' ? async () => null : youtubeTitle));
   const classifier = config.moderation.ai ? (deps.moderationClassifier ?? claudeClassifier()) : null;
@@ -156,6 +161,7 @@ export async function buildApp(config: Config, deps: AppDeps = {}): Promise<Fast
   });
 
   authRoutes(app, ctx);
+  googleRoutes(app, ctx);
   eraRoutes(app, ctx);
   messageRoutes(app, ctx);
   roomRoutes(app, ctx);

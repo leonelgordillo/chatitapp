@@ -32,6 +32,7 @@ export function testConfig(overrides: Partial<Config> = {}): Config {
     rateLimit: false,
     ai: { enabled: false, dailyBudgetUsd: 5, roomDailyBudgetUsd: 1 },
     moderation: { ai: false, dailyBudgetUsd: 2 },
+    google: null,
     ...overrides,
   };
 }

@@ -34,6 +34,8 @@ export function toMe(user: SessionUser): Me {
     email: user.email,
     allowInvites: user.allowInvites,
     showCreatedRooms: user.showCreatedRooms,
+    hasPassword: user.hasPassword,
+    googleConnected: user.googleId !== null,
     createdAt: user.createdAt.toISOString(),
   };
 }

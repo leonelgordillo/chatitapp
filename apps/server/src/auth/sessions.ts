@@ -5,7 +5,12 @@ import { sessions, users, type UserRow } from '../db/schema';
 
 export const SESSION_COOKIE = 'chatit_session';
 
-export type SessionUser = Omit<UserRow, 'passwordHash'>;
+/** A user as the app handles them: never with the password hash, only whether there is one. */
+export type SessionUser = Omit<UserRow, 'passwordHash'> & { hasPassword: boolean };
+
+export function toSessionUser({ passwordHash, ...user }: UserRow): SessionUser {
+  return { ...user, hasPassword: passwordHash !== null };
+}
 
 const hashToken = (token: string) => createHash('sha256').update(token).digest('hex');
 
@@ -50,8 +55,7 @@ export async function validateSession(db: Db, token: string | undefined, ttlMs: 
     await db.update(sessions).set({ expiresAt }).where(eq(sessions.id, id));
   }
 
-  const { passwordHash: _omit, ...user } = row.user;
-  return { user, expiresAt, renewed };
+  return { user: toSessionUser(row.user), expiresAt, renewed };
 }
 
 export async function deleteSession(db: Db, token: string | undefined) {
