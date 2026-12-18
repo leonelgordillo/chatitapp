@@ -14,7 +14,8 @@ First built in 2019 on the MEAN stack, rebuilt in 2026 as a TypeScript monorepo:
 - **Era rooms**: hang out in 1927, 1956, 1969, 1977, 1985 or 1996 with AI characters of the time, played by Claude, who sometimes share period photos and videos (see [AI era rooms](#ai-era-rooms)).
 - **Lesson rooms**: era rooms for learning history. The characters talk a topic over, like the Montgomery bus boycott or the Vietnam draft, then a present-day guide explains what happened next (see [Lesson rooms](#lesson-rooms)).
 - **Friends**: requests, online status, room invites and live notifications.
-- **Profiles**: avatar, password change (signs out other devices), privacy settings.
+- **Accounts**: sign up with a username and password, or with Google (see [Sign in with Google](#sign-in-with-google)).
+- **Profiles**: avatar, password change (signs out other devices), connecting or disconnecting Google, privacy settings.
 
 ## Quick start
 
@@ -91,6 +92,8 @@ Every setting is optional in development. Copy [`apps/server/.env.example`](apps
 | `MODERATION_AI` | same as `AI_ENABLED` | Claude checks images and reviews messages. The word filter always runs. |
 | `MODERATION_DAILY_BUDGET_USD` | `2` | Most moderation checks may spend per UTC day; after that only the word filter runs |
 | `ERA_PHOTO_DIR` | `./assets/era-photos` | The period photos characters share (copied into upload storage at startup) |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | unset | Turn on "Continue with Google" (see [Sign in with Google](#sign-in-with-google)) |
+| `GOOGLE_REDIRECT_URI` | `<first APP_ORIGIN>/api/auth/google/callback` | Must be listed on the Google OAuth client exactly |
 
 ## Deploying
 
@@ -162,9 +165,34 @@ The server keeps each room's player state (video, playing or paused, position at
 - When the last person leaves, the video pauses where it was.
 - State lives in server memory, so a restart resets watch parties (YouTube rooms come back with their video cued up).
 
+## Sign in with Google
+
+With a Google OAuth client configured, the sign-in and sign-up pages offer **Continue with Google**.
+
+- **New people** go to Google, then pick a username and confirm they're 13 or older before their account is made. Their Google email becomes the account's email.
+- **Returning people** are signed straight in.
+- **Existing accounts** connect Google in their profile settings. If someone tries Google with an email that an existing account already uses, they're asked to sign in with their password and connect Google from settings. Accounts aren't joined automatically: Chat It doesn't verify email addresses, so whoever made that account might not own the address.
+- **Google-only accounts** have no password. They can add one in settings, and must before they can disconnect Google.
+
+### Setting it up
+
+In the [Google Cloud console](https://console.cloud.google.com/):
+
+1. **Create a project**, for example "Chat It".
+2. Open **Google Auth Platform** and click **Get started**. Enter the app name and a support email, choose **External** as the audience, and add a contact email.
+3. Under **Clients**, choose **Create client**, with **Web application** as the type. Under **Authorized redirect URIs**, add:
+   - `http://localhost:5173/api/auth/google/callback` for development
+   - `https://<your service>.onrender.com/api/auth/google/callback` for Render (and the same path on your own domain, if you add one)
+
+   Copy the **client ID** and **client secret**. Google may show the secret only once, so save it now.
+4. Put them in `apps/server/.env` (or Render's environment) as `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, and restart the server.
+5. Under **Audience**, the app starts in **Testing**: only the Google accounts added as **test users** can sign in. When you're ready for everyone, click **Publish app**. Chat It only asks for the basic `openid`, `email` and `profile` scopes, so Google doesn't need to review it. To show Chat It's name and logo on Google's sign-in screen, submit the app for brand verification; that needs a home page and privacy policy on a domain you own.
+
+The redirect URI is the first `APP_ORIGIN` plus `/api/auth/google/callback`. In development, Vite passes `/api` on to the server, so the browser stays on one address.
+
 ## How it works
 
-- **Auth**: username and password, hashed with Argon2id. Sign-up asks people to confirm they're 13 or older. Sign-in creates a random session token; the browser holds it in an `HttpOnly`, `SameSite=Lax` cookie and the database stores only its SHA-256 hash. No tokens are exposed to JavaScript.
+- **Auth**: username and password, hashed with Argon2id, or Google (OpenID Connect with PKCE, a state value tied to the browser by a cookie, and a nonce; the code is exchanged with Google from the server, so the client secret never reaches the browser). Sign-up asks people to confirm they're 13 or older. Sign-in creates a random session token; the browser holds it in an `HttpOnly`, `SameSite=Lax` cookie and the database stores only its SHA-256 hash. No tokens are exposed to JavaScript.
 - **Cross-site requests are refused**: state-changing requests and WebSocket connections whose `Origin` is another site (not `APP_ORIGIN` or the server itself) are rejected.
 - **Private rooms are enforced by the server**: history, posting and socket joins all check membership or the password.
 - **Messages** are validated with the shared zod schemas. The author always comes from the session, never from the payload.

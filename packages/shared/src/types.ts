@@ -12,6 +12,10 @@ export interface Me extends UserSummary {
   email: string;
   allowInvites: boolean;
   showCreatedRooms: boolean;
+  /** False for accounts that only sign in with Google. */
+  hasPassword: boolean;
+  /** Whether a Google account is connected for signing in. */
+  googleConnected: boolean;
   createdAt: string;
 }
 
@@ -233,4 +237,16 @@ export type WatchControl =
 export interface ApiErrorBody {
   error: string;
   details?: unknown;
+}
+
+/** Sign-in methods the server offers besides username and password. */
+export interface AuthProviders {
+  google: boolean;
+}
+
+/** A Google sign-up waiting for a username and the age check. */
+export interface PendingGoogleSignup {
+  email: string;
+  /** A username to start from, made from the Google account's name; may already be taken. */
+  suggestedUsername: string;
 }

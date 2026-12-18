@@ -36,7 +36,8 @@ describe('registration', () => {
       url: '/api/auth/register',
       payload: { username: uniqueName('hash'), email: `${uniqueName('h')}@example.com`, password: 'password123', confirmAge: true },
     });
-    expect(res.body).not.toMatch(/password|argon2/i);
+    // hasPassword says whether there is one; the hash itself never leaves the server.
+    expect(res.body).not.toMatch(/passwordHash|password_hash|argon2/i);
   });
 
   it('treats usernames case-insensitively', async () => {

@@ -4,7 +4,7 @@ import { Navigate, Outlet, Route, Routes, useLocation, useSearchParams } from 'r
 import { NavBar } from './components/NavBar';
 import { Button, Spinner } from './components/ui';
 import { useMe } from './hooks/auth';
-import { LoginPage, RegisterPage } from './pages/Auth';
+import { GoogleWelcomePage, LoginPage, RegisterPage } from './pages/Auth';
 import { CreateRoomPage } from './pages/CreateRoom';
 import { FriendsPage } from './pages/Friends';
 import { LandingPage } from './pages/Landing';
@@ -62,6 +62,7 @@ export function App() {
       <Route path="/" element={<GuestOnly><LandingPage /></GuestOnly>} />
       <Route path="/login" element={<GuestOnly><LoginPage /></GuestOnly>} />
       <Route path="/register" element={<GuestOnly><RegisterPage /></GuestOnly>} />
+      <Route path="/welcome/google" element={<GuestOnly><GoogleWelcomePage /></GuestOnly>} />
       <Route element={<RequireAuth />}>
         <Route path="/rooms" element={<RoomsPage />} />
         <Route path="/rooms/new" element={<CreateRoomPage />} />

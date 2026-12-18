@@ -29,6 +29,13 @@
       "when": 1797365787780,
       "tag": "0003_lesson_rooms",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797477931032,
+      "tag": "0004_google_sign_in",
+      "breakpoints": true
     }
   ]
 }

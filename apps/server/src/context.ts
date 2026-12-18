@@ -4,6 +4,7 @@ import type { Server } from 'socket.io';
 import type { BotRegistry } from './ai/bots';
 import type { Director } from './ai/director';
 import type { EraPhotos } from './ai/photos';
+import type { GoogleSignIn } from './auth/google';
 import type { SessionUser } from './auth/sessions';
 import type { Config } from './config';
 import type { Db } from './db/client';
@@ -40,6 +41,8 @@ export interface AppContext {
   watch: WatchParties;
   /** Uploaded files. */
   storage: Storage;
+  /** Sign in with Google; null when it isn't set up. */
+  google: GoogleSignIn | null;
 }
 
 export const roomChannel = (roomId: string) => `room:${roomId}`;

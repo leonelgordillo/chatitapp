@@ -26,6 +26,8 @@ const roxy: Bot = {
     allowInvites: false,
     showCreatedRooms: false,
     botKey: '1980s:roxy',
+    googleId: null,
+    hasPassword: true,
     mutedUntil: null,
     createdAt: new Date(),
   },

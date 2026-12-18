@@ -15,6 +15,7 @@ The server is a long-running Node process. Chat, presence, typing indicators and
 | Cloudflare R2 bucket | Uploaded images and videos, and the era photos | Free within R2's monthly allowance (10 GB stored at the time of writing); no charge for downloads |
 | Domain on Cloudflare DNS | A public address for the bucket (R2 custom domains need the domain on Cloudflare); optionally the app too | About $10/year |
 | Anthropic API key (optional) | Era rooms and Claude moderation | Pay per use, capped by the daily budgets below |
+| Google OAuth client (optional) | Sign in with Google | Free |
 
 Both Render resources have free plans that are fine for a trial, with caveats: a free web service sleeps after 15 idle minutes (about a minute to wake) and can restart at any time, which ends watch parties in progress; a free database is deleted 30 days after creation and has no backups. Change `plan` to `free` in `render.yaml` to try it that way.
 
@@ -47,6 +48,7 @@ Create one at [platform.claude.com/keys/api-keys](https://platform.claude.com/ke
    | `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` | From the R2 token |
    | `S3_PUBLIC_URL` | `https://media.example.com` |
    | `ANTHROPIC_API_KEY` | Your key, or leave it empty |
+   | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | From the Google OAuth client, or leave them empty (see [Sign in with Google](README.md#sign-in-with-google)) |
 
    Render only asks for these when the Blueprint is first created. To change them later, edit the service's **Environment** settings.
 4. Apply. The first build takes a few minutes. Database migrations run when the server starts, and the era photos are copied into the bucket on the first start.
@@ -59,7 +61,9 @@ Create one at [platform.claude.com/keys/api-keys](https://platform.claude.com/ke
 
 ## 5. Use your own domain (optional)
 
-Add the domain in the web service's **Custom Domains** settings and create the DNS record Render shows. Render issues the HTTPS certificate. Then set `APP_ORIGIN=https://chat.example.com` in the service's environment. If people will use both addresses, list both, separated by a comma.
+Add the domain in the web service's **Custom Domains** settings and create the DNS record Render shows. Render issues the HTTPS certificate. Then set `APP_ORIGIN=https://chat.example.com` in the service's environment. If people will use both addresses, list both, separated by a comma, with the main one first.
+
+With Google sign-in, also add `https://chat.example.com/api/auth/google/callback` to the OAuth client's authorized redirect URIs. Google sends people back to the first address in `APP_ORIGIN`, so a sign-in started on another address fails with "timed out". Point people at the main address.
 
 ## What `render.yaml` sets up
 
@@ -85,7 +89,6 @@ Render's load balancer sets `X-Forwarded-For`, and the server trusts it automati
 | --- | --- | --- |
 | Running more than one instance | Render Key Value (Redis-compatible), from $10/month | The Socket.io Redis adapter plus shared presence and watch-party state. Free Key Value is memory-only, so restarts lose its data |
 | Email verification and password reset | An email API such as Resend, Postmark or Amazon SES | Free Render services can't send mail over SMTP ports (25, 465, 587), so use the provider's HTTP API |
-| Sign in with Google | An OAuth client in Google Cloud Console | Its redirect URL must use the app's final domain |
 | Error tracking (optional) | Sentry or similar | Errors are only in Render's logs today |
 | Uptime alerts (optional) | Any monitor that polls `/api/health` | Notice outages without opening the dashboard |
 

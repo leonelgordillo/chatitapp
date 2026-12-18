@@ -1,4 +1,4 @@
-import type { LoginInput, Me, RegisterInput } from '@chatit/shared';
+import type { AuthProviders, GoogleSignupInput, LoginInput, Me, PendingGoogleSignup, RegisterInput } from '@chatit/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../lib/api';
 
@@ -51,5 +51,33 @@ export function useLogout() {
   return useMutation({
     mutationFn: () => api<void>('/auth/logout', { method: 'POST' }),
     onSettled: () => setSession(null),
+  });
+}
+
+/** Sign-in methods the server offers besides a password. */
+export function useAuthProviders() {
+  return useQuery({
+    queryKey: ['auth-providers'],
+    queryFn: () => api<AuthProviders>('/auth/providers'),
+    staleTime: Infinity,
+    retry: false,
+  });
+}
+
+/** The Google details of someone finishing a sign-up started with Google. */
+export function usePendingGoogleSignup() {
+  return useQuery({
+    queryKey: ['google-signup'],
+    queryFn: () => api<PendingGoogleSignup>('/auth/google/signup'),
+    staleTime: Infinity,
+    retry: false,
+  });
+}
+
+export function useFinishGoogleSignup() {
+  const setSession = useSetSession();
+  return useMutation({
+    mutationFn: (input: GoogleSignupInput) => api<{ user: Me; next: string }>('/auth/google/signup', { method: 'POST', json: input }),
+    onSuccess: ({ user }) => setSession(user),
   });
 }

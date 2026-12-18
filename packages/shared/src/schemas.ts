@@ -31,9 +31,21 @@ export const loginSchema = z.object({
 export type LoginInput = z.infer<typeof loginSchema>;
 
 export const changePasswordSchema = z.object({
-  currentPassword: z.string().min(1, 'Enter your current password').max(128),
+  currentPassword: z.string('Enter your current password').min(1, 'Enter your current password').max(128),
   newPassword: passwordSchema,
 });
+
+/** Adding a password to an account that only signs in with Google. */
+export const setPasswordSchema = z.object({
+  newPassword: passwordSchema,
+});
+
+/** Finishing a sign-up started with Google. */
+export const googleSignupSchema = z.object({
+  username: usernameSchema,
+  confirmAge: registerSchema.shape.confirmAge,
+});
+export type GoogleSignupInput = z.infer<typeof googleSignupSchema>;
 
 export const updatePreferencesSchema = z.object({
   allowInvites: z.boolean().optional(),
